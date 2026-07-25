@@ -21,7 +21,7 @@ WhatsApp Business Cloud triggers/sends.
 
 The four employee-facing conversational workflows (new quotation, update
 material rate, update profit margin, search job history) share one pattern:
-a WhatsApp Trigger feeds an AI Agent (OpenAI, with short-term memory keyed
+a WhatsApp Trigger feeds an AI Agent (Google Gemini, with short-term memory keyed
 by the sender's WhatsApp number) that talks to the employee, calling one or
 more HTTP Request Tool nodes that hit this project's FastAPI backend, then
 an explicit "Send WhatsApp Reply" node delivers the agent's response.
@@ -82,33 +82,43 @@ file URL as a plain string in `uploaded_file_url`.
 - **Database**: real Supabase Postgres project, both Alembic migrations
   applied.
 - **Admin user**: `Shaikh Abdul Rahman` (`919010100980`, `role=admin`)
-  exists in the database -- use this number for `X-Employee-Phone` fields
-  and as the Monthly Admin Report recipient.
-- **Not yet done**: WhatsApp Business Cloud credentials, Supabase Storage
-  bucket/credential, OpenAI credential, and the `phoneNumberId` placeholders
-  -- see below.
+  exists in the database -- used for `X-Employee-Phone` fields and as the
+  Monthly Admin Report recipient.
+- **Meta App**: "CNC CoPilot" created at developers.facebook.com, WhatsApp
+  product added, free test number provisioned. Phone Number ID
+  `1267017623156387` is filled into every Send node. Business Account ID
+  `1546233563577539`.
+- **Credential "CNC Backend API Key"**: created and attached to every node
+  that calls the backend, across all 6 workflows.
+- **Credential "WhatsApp Business Cloud"**: created (Access Token +
+  Business Account ID) and attached to Monthly Admin Report's send node --
+  **verified working end-to-end**, including an actual delivered WhatsApp
+  message. Still needs attaching to the other 5 workflows' trigger/send/
+  media nodes (same saved credential, just select it from the dropdown).
+- **AI model**: swapped from OpenAI to **Google Gemini**
+  (`lmChatGoogleGemini`, model `models/gemini-3.1-flash`) on all 5
+  conversational workflows, per user preference. Credential not created
+  yet -- see below.
+- **Known WhatsApp quirk hit in testing**: a business-initiated message
+  (like Monthly Admin Report's proactive send) only delivers if the
+  recipient has messaged the business number within the last 24 hours --
+  otherwise Meta accepts the API call (200 OK) but silently drops
+  delivery. Not an issue for the other 5 workflows, since their replies
+  are always triggered by an inbound message from the employee.
+- **Not yet done**: Google Gemini credential, Supabase Storage
+  bucket/credential, and attaching the WhatsApp credential to the other 5
+  workflows.
 
-## Setup still required before activating any of these workflows
+## Setup still required before activating the remaining workflows
 
-1. **Credential "WhatsApp Business Cloud"**: needs both a `whatsAppTriggerApi`
-   sub-credential (Client ID/Secret, for the trigger) and a `whatsAppApi`
-   sub-credential (access token, for sending messages and fetching media) --
-   see Meta's WhatsApp Business Platform setup docs for obtaining these.
-2. **Credential "Supabase Storage"** (Generic Bearer Auth): the Supabase
+1. **Attach "WhatsApp Business Cloud"** (already created) to New Quotation,
+   Update Material Rate, Update Profit Margin, Search Job History, and
+   Generate PDF -- their trigger and Send WhatsApp Reply nodes.
+2. **Credential "Google Gemini"** (googlePalmApi): a Gemini API key from
+   [Google AI Studio](https://aistudio.google.com/apikey), for the AI
+   Agent's chat model on all 5 conversational workflows.
+3. **Credential "Supabase Storage"** (Generic Bearer Auth): the Supabase
    project's service role key. New Quotation only. Also needs the
    `SUPABASE_URL`/`SUPABASE_STORAGE_BUCKET` environment variables set (or,
    given n8n Cloud's env-var limitation above, hardcoded the same way the
    backend URL was) -- the bucket must already exist and be **public**.
-3. **Credential "CNC Backend API Key"** (Header Auth): header name
-   `X-API-Key`, value matching the backend's `INTERNAL_API_KEY` (already
-   configured and tested against the live Render deployment).
-4. **Credential "OpenAI"**: an OpenAI API key, for the AI Agent's chat
-   model (all workflows except Monthly Admin Report, which has no AI
-   Agent).
-5. **Placeholders to fill in via the n8n UI** (each node shows which):
-   - Every "Send WhatsApp Reply"/"Send Report to Admin" node's
-     `phoneNumberId` -- your WhatsApp Business phone number ID from the
-     Meta App dashboard.
-   - Monthly Admin Report's `X-Employee-Phone` and its "Send Report to
-     Admin" node's `recipientPhoneNumber` -- both should be `919010100980`
-     (the admin user above) unless you want the report going elsewhere.

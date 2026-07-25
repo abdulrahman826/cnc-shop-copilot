@@ -12,7 +12,7 @@
  * Search Quotations node (n8n Cloud doesn't expose OS environment
  * variables) -- update it if the backend is redeployed.
  * See new-quotation.ts for the other required credentials (this workflow
- * doesn't need Supabase Storage, only WhatsApp Business Cloud, OpenAI, and
+ * doesn't need Supabase Storage, only WhatsApp Business Cloud, Google Gemini, and
  * CNC Backend API Key).
  */
 
@@ -29,13 +29,13 @@ const whatsAppTrigger = trigger({
   output: [{ messages: [{ from: '911234567890', type: 'text', text: { body: 'Find quotations for Sharma Industries' } }] }]
 });
 
-const openAiModel = languageModel({
-  type: '@n8n/n8n-nodes-langchain.lmChatOpenAi',
-  version: 1.3,
+const geminiModel = languageModel({
+  type: '@n8n/n8n-nodes-langchain.lmChatGoogleGemini',
+  version: 1.1,
   config: {
-    name: 'OpenAI Model',
-    parameters: { model: { __rl: true, mode: 'list', value: 'gpt-5-mini' } },
-    credentials: { openAiApi: newCredential('OpenAI') }
+    name: 'Gemini Model',
+    parameters: { modelName: 'models/gemini-3.1-flash' },
+    credentials: { googlePalmApi: newCredential('Google Gemini') }
   }
 });
 
@@ -97,7 +97,7 @@ const searchAgent = node({
           'If there are no matches, say so plainly and ask if they want to try a different search.'
       }
     },
-    subnodes: { model: openAiModel, memory: conversationMemory, tools: [searchQuotationsTool] }
+    subnodes: { model: geminiModel, memory: conversationMemory, tools: [searchQuotationsTool] }
   },
   output: [{ output: 'Found 1 quotation: Q-2026-0100, Sharma Industries, 2026-01-15, total 1383.13' }]
 });
@@ -122,7 +122,7 @@ const sendReply = node({
 
 const setupNote = sticky(
   '## Setup required before activating\n' +
-    '- Credentials: "WhatsApp Business Cloud" (whatsAppTriggerApi + whatsAppApi), "OpenAI", "CNC Backend API Key".\n' +
+    '- Credentials: "WhatsApp Business Cloud" (whatsAppTriggerApi + whatsAppApi), "Google Gemini", "CNC Backend API Key".\n' +
     '- Env var: FASTAPI_BASE_URL.\n' +
     "- Fill in Send WhatsApp Reply's phoneNumberId placeholder with your Business phone number ID.",
   [whatsAppTrigger, searchAgent, sendReply],

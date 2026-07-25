@@ -13,7 +13,7 @@
  * List Materials / Update Profit Margin nodes (n8n Cloud doesn't expose OS
  * environment variables) -- update those if the backend is redeployed.
  * See new-quotation.ts for the other required credentials (this workflow
- * doesn't need Supabase Storage, only WhatsApp Business Cloud, OpenAI, and
+ * doesn't need Supabase Storage, only WhatsApp Business Cloud, Google Gemini, and
  * CNC Backend API Key).
  */
 
@@ -30,13 +30,13 @@ const whatsAppTrigger = trigger({
   output: [{ messages: [{ from: '911234567890', type: 'text', text: { body: 'Set mild steel profit margin to 30 percent' } }] }]
 });
 
-const openAiModel = languageModel({
-  type: '@n8n/n8n-nodes-langchain.lmChatOpenAi',
-  version: 1.3,
+const geminiModel = languageModel({
+  type: '@n8n/n8n-nodes-langchain.lmChatGoogleGemini',
+  version: 1.1,
   config: {
-    name: 'OpenAI Model',
-    parameters: { model: { __rl: true, mode: 'list', value: 'gpt-5-mini' } },
-    credentials: { openAiApi: newCredential('OpenAI') }
+    name: 'Gemini Model',
+    parameters: { modelName: 'models/gemini-3.1-flash' },
+    credentials: { googlePalmApi: newCredential('Google Gemini') }
   }
 });
 
@@ -118,7 +118,7 @@ const marginAgent = node({
           'Every margin change is automatically recorded in a price history log by the backend -- you do not need to do anything extra for that.'
       }
     },
-    subnodes: { model: openAiModel, memory: conversationMemory, tools: [listMaterialsTool, updateProfitMarginTool] }
+    subnodes: { model: geminiModel, memory: conversationMemory, tools: [listMaterialsTool, updateProfitMarginTool] }
   },
   output: [{ output: 'Updated Mild Steel: profit margin is now 30% (was 25%).' }]
 });
@@ -143,7 +143,7 @@ const sendReply = node({
 
 const setupNote = sticky(
   '## Setup required before activating\n' +
-    '- Credentials: "WhatsApp Business Cloud" (whatsAppTriggerApi + whatsAppApi), "OpenAI", "CNC Backend API Key".\n' +
+    '- Credentials: "WhatsApp Business Cloud" (whatsAppTriggerApi + whatsAppApi), "Google Gemini", "CNC Backend API Key".\n' +
     '- Env var: FASTAPI_BASE_URL.\n' +
     "- Fill in Send WhatsApp Reply's phoneNumberId placeholder with your Business phone number ID.",
   [whatsAppTrigger, marginAgent, sendReply],

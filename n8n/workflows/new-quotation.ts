@@ -27,7 +27,7 @@
  *   upload step, not yet configured
  * - Credential "WhatsApp Business Cloud" (whatsAppTriggerApi + whatsAppApi)
  * - Credential "Supabase Storage" (httpBearerAuth, service role key)
- * - Credential "OpenAI" (openAiApi)
+ * - Credential "Google Gemini" (googlePalmApi)
  * - Credential "CNC Backend API Key" (httpHeaderAuth) -- header name
  *   X-API-Key, value matching the backend's INTERNAL_API_KEY
  * - Send WhatsApp Reply's phoneNumberId is already filled in (1267017623156387,
@@ -237,13 +237,13 @@ const buildAgentInputNoFile = node({
   output: [{ agentInput: 'I need a quote for a new job' }]
 });
 
-const openAiModel = languageModel({
-  type: '@n8n/n8n-nodes-langchain.lmChatOpenAi',
-  version: 1.3,
+const geminiModel = languageModel({
+  type: '@n8n/n8n-nodes-langchain.lmChatGoogleGemini',
+  version: 1.1,
   config: {
-    name: 'OpenAI Model',
-    parameters: { model: { __rl: true, mode: 'list', value: 'gpt-5-mini' } },
-    credentials: { openAiApi: newCredential('OpenAI') }
+    name: 'Gemini Model',
+    parameters: { modelName: 'models/gemini-3.1-flash' },
+    credentials: { googlePalmApi: newCredential('Google Gemini') }
   }
 });
 
@@ -338,7 +338,7 @@ const quotationAgent = node({
           'Never perform any weight or cost calculation yourself -- the tool is the only source of those numbers.'
       }
     },
-    subnodes: { model: openAiModel, memory: conversationMemory, tools: [createQuotationTool] }
+    subnodes: { model: geminiModel, memory: conversationMemory, tools: [createQuotationTool] }
   },
   output: [{ output: 'Quotation Q-2026-0042 created: estimated weight 11.775kg, final total 1383.13' }]
 });
@@ -365,7 +365,7 @@ const setupNote = sticky(
   '## Setup required before activating\n' +
     '- Credentials: "WhatsApp Business Cloud" (whatsAppTriggerApi for the trigger, whatsAppApi for ' +
     'Get Media URL / Download Media / Send WhatsApp Reply), "Supabase Storage" (httpBearerAuth, service role key), ' +
-    '"OpenAI", "CNC Backend API Key".\n' +
+    '"Google Gemini", "CNC Backend API Key".\n' +
     '- Env vars: FASTAPI_BASE_URL, SUPABASE_URL, SUPABASE_STORAGE_BUCKET (must already exist and be public, ' +
     'or the public URL built in Build Agent Input (With File) will not resolve).\n' +
     "- Fill in Send WhatsApp Reply's phoneNumberId placeholder with your Business phone number ID.\n" +

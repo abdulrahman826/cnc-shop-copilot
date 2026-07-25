@@ -18,7 +18,7 @@
  * Get Quotation / Generate Quotation PDF nodes (n8n Cloud doesn't expose OS
  * environment variables) -- update those if the backend is redeployed.
  * See new-quotation.ts for the other required credentials (this workflow
- * doesn't need Supabase Storage, only WhatsApp Business Cloud, OpenAI, and
+ * doesn't need Supabase Storage, only WhatsApp Business Cloud, Google Gemini, and
  * CNC Backend API Key).
  */
 
@@ -35,13 +35,13 @@ const whatsAppTrigger = trigger({
   output: [{ messages: [{ from: '911234567890', type: 'text', text: { body: 'Send me the PDF for Q-2026-0100' } }] }]
 });
 
-const openAiModel = languageModel({
-  type: '@n8n/n8n-nodes-langchain.lmChatOpenAi',
-  version: 1.3,
+const geminiModel = languageModel({
+  type: '@n8n/n8n-nodes-langchain.lmChatGoogleGemini',
+  version: 1.1,
   config: {
-    name: 'OpenAI Model',
-    parameters: { model: { __rl: true, mode: 'list', value: 'gpt-5-mini' } },
-    credentials: { openAiApi: newCredential('OpenAI') }
+    name: 'Gemini Model',
+    parameters: { modelName: 'models/gemini-3.1-flash' },
+    credentials: { googlePalmApi: newCredential('Google Gemini') }
   }
 });
 
@@ -116,7 +116,7 @@ const pdfAgent = node({
           'errors because the endpoint does not exist yet, tell the employee that PDF generation is not available yet.'
       }
     },
-    subnodes: { model: openAiModel, memory: conversationMemory, tools: [getQuotationTool, generatePdfTool] }
+    subnodes: { model: geminiModel, memory: conversationMemory, tools: [getQuotationTool, generatePdfTool] }
   },
   output: [{ output: "Here's your PDF for Q-2026-0100: https://storage.example.com/quotations/Q-2026-0100.pdf" }]
 });
@@ -141,7 +141,7 @@ const sendReply = node({
 
 const phaseNote = sticky(
   '## Setup + Phase 7 handoff\n' +
-    '- Credentials: "WhatsApp Business Cloud" (whatsAppTriggerApi + whatsAppApi), "OpenAI", "CNC Backend API Key".\n' +
+    '- Credentials: "WhatsApp Business Cloud" (whatsAppTriggerApi + whatsAppApi), "Google Gemini", "CNC Backend API Key".\n' +
     '- Env var: FASTAPI_BASE_URL.\n' +
     "- Fill in Send WhatsApp Reply's phoneNumberId placeholder with your Business phone number ID.\n" +
     '- Generate Quotation PDF calls POST /api/v1/quotations/{quotation_number}/pdf, which does not exist until ' +

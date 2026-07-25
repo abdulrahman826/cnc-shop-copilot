@@ -90,34 +90,40 @@ file URL as a plain string in `uploaded_file_url`.
   `1546233563577539`.
 - **Credential "CNC Backend API Key"**: created and attached to every node
   that calls the backend, across all 6 workflows.
-- **Credential "WhatsApp Business Cloud"**: created (Access Token +
-  Business Account ID) and attached to Monthly Admin Report's send node --
-  **verified working end-to-end**, including an actual delivered WhatsApp
-  message. Still needs attaching to the other 5 workflows' trigger/send/
-  media nodes (same saved credential, just select it from the dropdown).
-- **AI model**: swapped from OpenAI to **Google Gemini**
-  (`lmChatGoogleGemini`, model `models/gemini-3.1-flash`) on all 5
-  conversational workflows, per user preference. Credential not created
-  yet -- see below.
+- **Credential "WhatsApp account"** (`whatsAppApi`, the access-token side):
+  created and attached everywhere it's needed -- Monthly Admin Report's
+  send node (**verified working end-to-end**, including an actual
+  delivered WhatsApp message), plus New Quotation's media nodes (Get Media
+  URL, Download Media) and every workflow's Send WhatsApp Reply node.
+- **Credential `whatsAppTriggerApi` (the trigger side, Client ID/Secret)**:
+  **not created yet**. This is the one remaining WhatsApp credential --
+  needed by the WhatsApp Trigger node on all 5 conversational workflows.
+  Without it, those triggers won't activate even though everything
+  downstream (Gemini, tools, backend, send) is now wired up. Found under
+  the Meta App's Basic Settings page (App ID + App Secret), not the
+  WhatsApp API Setup page.
+- **Credential "Google Gemini(PaLM) Api account"** (`googlePalmApi`):
+  created and attached to the Gemini Model node on all 5 conversational
+  workflows -- swapped in from OpenAI per user preference
+  (`lmChatGoogleGemini`, model `models/gemini-3.1-flash`).
 - **Known WhatsApp quirk hit in testing**: a business-initiated message
   (like Monthly Admin Report's proactive send) only delivers if the
   recipient has messaged the business number within the last 24 hours --
   otherwise Meta accepts the API call (200 OK) but silently drops
   delivery. Not an issue for the other 5 workflows, since their replies
   are always triggered by an inbound message from the employee.
-- **Not yet done**: Google Gemini credential, Supabase Storage
-  bucket/credential, and attaching the WhatsApp credential to the other 5
-  workflows.
+- **Not yet done**: `whatsAppTriggerApi` credential (see above --
+  the one thing blocking the 5 conversational workflows from actually
+  activating) and Supabase Storage bucket/credential.
 
 ## Setup still required before activating the remaining workflows
 
-1. **Attach "WhatsApp Business Cloud"** (already created) to New Quotation,
-   Update Material Rate, Update Profit Margin, Search Job History, and
-   Generate PDF -- their trigger and Send WhatsApp Reply nodes.
-2. **Credential "Google Gemini"** (googlePalmApi): a Gemini API key from
-   [Google AI Studio](https://aistudio.google.com/apikey), for the AI
-   Agent's chat model on all 5 conversational workflows.
-3. **Credential "Supabase Storage"** (Generic Bearer Auth): the Supabase
+1. **Credential `whatsAppTriggerApi`**: create it on any WhatsApp Trigger
+   node (New Quotation, Update Material Rate, Update Profit Margin, Search
+   Job History, or Generate PDF) using the Meta App's App ID + App Secret
+   (Basic Settings page). Once saved, select the same credential on the
+   other 4 workflows' triggers.
+2. **Credential "Supabase Storage"** (Generic Bearer Auth): the Supabase
    project's service role key. New Quotation only. Also needs the
    `SUPABASE_URL`/`SUPABASE_STORAGE_BUCKET` environment variables set (or,
    given n8n Cloud's env-var limitation above, hardcoded the same way the

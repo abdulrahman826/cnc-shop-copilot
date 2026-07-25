@@ -30,8 +30,8 @@
  * - Credential "OpenAI" (openAiApi)
  * - Credential "CNC Backend API Key" (httpHeaderAuth) -- header name
  *   X-API-Key, value matching the backend's INTERNAL_API_KEY
- * - Send WhatsApp Reply's phoneNumberId placeholder filled in with your
- *   WhatsApp Business phone number ID
+ * - Send WhatsApp Reply's phoneNumberId is already filled in (1267017623156387,
+ *   the Meta test number)
  *
  * Known unverified assumption (see in-workflow sticky note): Download Media
  * assumes the whatsAppApi credential can be reused via
@@ -351,7 +351,7 @@ const sendReply = node({
     parameters: {
       resource: 'message',
       operation: 'send',
-      phoneNumberId: placeholder('Your WhatsApp Business phone number ID from the Meta App dashboard'),
+      phoneNumberId: '1267017623156387', // CNC CoPilot Meta test number
       recipientPhoneNumber: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}"),
       messageType: 'text',
       textBody: expr('{{ $json.output }}')

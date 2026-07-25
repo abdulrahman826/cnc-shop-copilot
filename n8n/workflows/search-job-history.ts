@@ -110,7 +110,7 @@ const sendReply = node({
     parameters: {
       resource: 'message',
       operation: 'send',
-      phoneNumberId: placeholder('Your WhatsApp Business phone number ID from the Meta App dashboard'),
+      phoneNumberId: '1267017623156387', // CNC CoPilot Meta test number
       recipientPhoneNumber: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}"),
       messageType: 'text',
       textBody: expr('{{ $json.output }}')

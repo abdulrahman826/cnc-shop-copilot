@@ -20,10 +20,9 @@
  *   workflows
  * - Credential "WhatsApp Business Cloud" (whatsAppApi only -- this workflow
  *   has no trigger, so whatsAppTriggerApi isn't needed)
- * - Three placeholders filled in via the n8n UI: Fetch Monthly Admin
- *   Report's X-Employee-Phone (a real admin phone number, role=admin),
- *   Send Report to Admin's phoneNumberId (your Business phone number ID)
- *   and recipientPhoneNumber (who receives the report)
+ * - X-Employee-Phone, phoneNumberId, and recipientPhoneNumber are all
+ *   filled in already (admin user 919010100980, Meta test number
+ *   1267017623156387) -- only the credential itself remains to configure.
  */
 
 import { workflow, node, trigger, sticky, newCredential, placeholder, expr } from '@n8n/workflow-sdk';
@@ -59,12 +58,7 @@ const fetchMonthlyReport = node({
       specifyHeaders: 'keypair',
       headerParameters: {
         parameters: [
-          {
-            name: 'X-Employee-Phone',
-            value: placeholder(
-              "Admin's WhatsApp phone number registered with role=admin in the backend, e.g. +91XXXXXXXXXX"
-            )
-          }
+          { name: 'X-Employee-Phone', value: '919010100980' } // Shaikh Abdul Rahman, role=admin
         ]
       },
       sendQuery: true,
@@ -140,10 +134,8 @@ const sendReportToAdmin = node({
     parameters: {
       resource: 'message',
       operation: 'send',
-      phoneNumberId: placeholder('Your WhatsApp Business phone number ID from the Meta App dashboard'),
-      recipientPhoneNumber: placeholder(
-        "Admin's WhatsApp phone number to receive the monthly report, e.g. +91XXXXXXXXXX"
-      ),
+      phoneNumberId: '1267017623156387', // CNC CoPilot Meta test number
+      recipientPhoneNumber: '919010100980', // Shaikh Abdul Rahman, role=admin
       messageType: 'text',
       textBody: expr('{{ $json.report }}')
     },

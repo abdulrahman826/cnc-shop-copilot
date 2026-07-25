@@ -5,6 +5,13 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
+[tool.ruff.lint.per-file-ignores]
+# Alembic revision files follow the alembic-generated script.py.mako template
+# (typing.Union/Sequence, specific import order) -- left as generated rather
+# than hand-modernized, to avoid every future migration diverging from what
+# `alembic revision` actually produces.
+"alembic/versions/*.py" = ["UP035", "UP007", "I001", "E501"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]

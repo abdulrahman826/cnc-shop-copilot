@@ -10,13 +10,12 @@ from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config, pool
 
+# Importing app.db.models registers every model on Base.metadata so
+# autogenerate can see them.
+import app.db.models  # noqa: F401
 from alembic import context
 from app.config.settings import get_settings
 from app.db.base import Base
-
-# Import model modules here as they're added in Phase 2 so their tables are
-# registered on Base.metadata before autogenerate runs, e.g.:
-# from app.db.models import material, quotation, design, user  # noqa: F401
 
 config = context.config
 

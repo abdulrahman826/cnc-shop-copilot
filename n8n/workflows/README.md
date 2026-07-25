@@ -1,10 +1,12 @@
-# n8n Workflows (Phase 4)
+# n8n Workflows (Phases 4-5)
 
 Six workflows, one per required automation, built with the n8n Workflow SDK
 and created directly in n8n (see each file's header for its workflow ID and
 URL). The `.ts` files here are the source of truth for review/version
 control -- re-running them through `create_workflow_from_code` (or n8n's own
-import) recreates the same workflow.
+import) recreates the same workflow. Phase 4's Chat-Trigger drafts have all
+been archived in n8n (not deleted) now that Phase 5 replaces them with real
+WhatsApp Business Cloud triggers/sends.
 
 | File | n8n workflow |
 |---|---|
@@ -19,64 +21,84 @@ import) recreates the same workflow.
 
 The four employee-facing conversational workflows (new quotation, update
 material rate, update profit margin, search job history) share one pattern:
-an AI Agent (OpenAI, with short-term memory) that talks to the employee,
-calling one or more HTTP Request Tool nodes that hit this project's FastAPI
-backend. **The agent never does arithmetic** -- weight/cost calculation,
-rate lookups, and validation all happen in FastAPI (Phase 3), exactly as the
+a WhatsApp Trigger feeds an AI Agent (OpenAI, with short-term memory keyed
+by the sender's WhatsApp number) that talks to the employee, calling one or
+more HTTP Request Tool nodes that hit this project's FastAPI backend, then
+an explicit "Send WhatsApp Reply" node delivers the agent's response.
+**The agent never does arithmetic** -- weight/cost calculation, rate
+lookups, and validation all happen in FastAPI (Phase 3), exactly as the
 spec requires ("AI must never guess dimensions", "do NOT use AI for
 calculations"). The agent's job is purely to hold a natural conversation,
 collect the required fields, and call the right backend endpoint once it
 has everything it needs.
 
-The Monthly Admin Report workflow is plain automation (Schedule Trigger ->
-HTTP Request -> Set) with no AI involved, since there's no conversation to
-have -- it just needs to run on a schedule and format a report.
+New Quotation additionally handles file uploads: if the incoming WhatsApp
+message carries an image or document, the workflow downloads it via
+WhatsApp's Media API and re-uploads it to Supabase Storage, then injects
+the resulting public URL into the conversation as a system note -- the
+employee never has to type a URL, and the AI extracts it from context when
+calling the Create Quotation tool.
 
-## Why n8n's Chat Trigger instead of WhatsApp
+Monthly Admin Report is plain scheduled automation (Schedule Trigger ->
+HTTP Request -> Set -> Send WhatsApp Message) with no AI involved, since
+there's no conversation to have -- it fetches the previous month's report,
+formats it, and now sends it to the admin over WhatsApp.
 
-Phase 5 (WhatsApp integration) hasn't happened yet, and the spec's own
-phase breakdown puts it after this one. Every conversational workflow here
-uses n8n's built-in Chat Trigger as a stand-in: it's the fastest way to
-test the actual conversation logic (system prompts, tool wiring, backend
-calls) without waiting on WhatsApp Cloud API credentials. Every workflow
-has an in-canvas sticky note marking exactly what to swap in Phase 5:
+## Why WhatsApp credentials are only in n8n, never in the backend
 
-- Replace the Chat Trigger with the WhatsApp Trigger node.
-- Replace the `X-Employee-Phone` header value (currently the chat
-  session ID, just to have *something* unique per conversation) with
-  `nodeJson(whatsAppTrigger, 'messages.0.from')` -- the real sender's
-  WhatsApp number.
-- In New Quotation, `uploaded_file_url` is currently typed/pasted by
-  whoever is testing; Phase 6 should populate it automatically from the
-  inbound WhatsApp media message instead.
-
-Nothing else in these workflows should need to change -- the AI Agent,
-tools, and backend calls are channel-agnostic.
+The backend (`backend/app/config/settings.py`) has no WhatsApp
+configuration at all, by design: n8n receives messages, downloads media,
+and sends replies using its own `whatsAppTriggerApi`/`whatsAppApi`
+credentials, then calls the FastAPI backend exactly like any other client
+(`X-API-Key` + `X-Employee-Phone`). The backend never talks to WhatsApp or
+Meta directly. Likewise, Supabase Storage credentials for uploaded design
+files live only in n8n -- the backend only ever receives the resulting
+file URL as a plain string in `uploaded_file_url`.
 
 ## Known Phase-ordering gaps (expected, not bugs)
 
 - **Generate PDF** calls `POST /api/v1/quotations/{quotation_number}/pdf`,
-  which doesn't exist until Phase 7. This call will 404 until then.
-- **Monthly Admin Report** fetches and formats the report but does not
-  send it anywhere yet -- no admin notification channel was specified in
-  the spec beyond WhatsApp, and WhatsApp send isn't wired until Phase 5.
+  which doesn't exist until Phase 7. This call will 404 until then; once
+  Phase 7 adds it (expected to return `{ pdf_url }`), this workflow needs
+  no changes.
+- **New Quotation**'s media handling (download from WhatsApp -> upload to
+  Supabase Storage) could not be tested live -- there's no WhatsApp
+  Business Account or Supabase project connected in this environment. The
+  design follows n8n's documented node behavior; verify against your real
+  accounts before relying on it (see the in-workflow sticky note for the
+  specific assumption that needs checking: whether the `whatsAppApi`
+  credential can be reused via `predefinedCredentialType` on a plain HTTP
+  Request node to download the temporary media URL).
 
 ## Setup required before activating any of these workflows
 
-1. **Environment variable** `FASTAPI_BASE_URL` on the n8n instance (e.g.
-   `https://api.yourshop.example.com`) -- points every HTTP Request/Tool
-   node at your deployed backend. Not set yet since the backend isn't
-   deployed anywhere n8n can reach it in this environment.
-2. **Credential "CNC Backend API Key"** (Header Auth): header name
+1. **Environment variables** on the n8n instance:
+   - `FASTAPI_BASE_URL` (e.g. `https://api.yourshop.example.com`) --
+     points every HTTP Request/Tool node at your deployed backend. Not set
+     yet since the backend isn't deployed anywhere n8n can reach in this
+     environment.
+   - `SUPABASE_URL` and `SUPABASE_STORAGE_BUCKET` (New Quotation only) --
+     the bucket must already exist and be **public** (or the public URL
+     built in "Build Agent Input (With File)" won't resolve).
+2. **Credential "WhatsApp Business Cloud"**: needs both a `whatsAppTriggerApi`
+   sub-credential (Client ID/Secret, for the trigger) and a `whatsAppApi`
+   sub-credential (access token, for sending messages and fetching media) --
+   see Meta's WhatsApp Business Platform setup docs for obtaining these.
+3. **Credential "Supabase Storage"** (Generic Bearer Auth): the Supabase
+   project's service role key. New Quotation only.
+4. **Credential "CNC Backend API Key"** (Header Auth): header name
    `X-API-Key`, value matching the backend's `INTERNAL_API_KEY` (see
    `backend/.env.example`).
-3. **Credential "OpenAI"**: an OpenAI API key, for the AI Agent's chat
-   model (New Quotation, Update Material Rate, Update Profit Margin,
-   Search Job History, Generate PDF -- not needed for Monthly Admin
-   Report, which has no AI Agent).
-4. At least one admin `User` row must already exist in the database
+5. **Credential "OpenAI"**: an OpenAI API key, for the AI Agent's chat
+   model (all workflows except Monthly Admin Report, which has no AI
+   Agent).
+6. At least one admin `User` row must already exist in the database
    (materials can only be created by an admin) -- see
    `backend/README.md` for the one-off SQL insert.
-5. **Monthly Admin Report**'s `X-Employee-Phone` header is a placeholder
-   in the n8n UI -- fill it in with a real admin's phone number before
-   activating the schedule.
+7. **Placeholders to fill in via the n8n UI** (each node shows which):
+   - Every "Send WhatsApp Reply"/"Send Report to Admin" node's
+     `phoneNumberId` -- your WhatsApp Business phone number ID from the
+     Meta App dashboard.
+   - Monthly Admin Report's `X-Employee-Phone` (a real admin's phone
+     number, `role=admin`) and its "Send Report to Admin" node's
+     `recipientPhoneNumber` (who should receive the report).

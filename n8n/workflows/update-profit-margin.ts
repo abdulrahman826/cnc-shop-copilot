@@ -1,29 +1,30 @@
 /**
  * CNC Shop Copilot - Update Profit Margin
  *
- * n8n workflow ID: MOlUHDyYWTRpcmCv
- * URL: https://abdulrahman08.app.n8n.cloud/workflow/MOlUHDyYWTRpcmCv
+ * n8n workflow ID: BtejprykcMBa1vBw
+ * URL: https://abdulrahman08.app.n8n.cloud/workflow/BtejprykcMBa1vBw
+ * (Supersedes the Phase 4 Chat Trigger draft, archived as MOlUHDyYWTRpcmCv.)
  *
- * Chat-driven update of a Material's profit margin percentage. Same
- * List Materials + PATCH .../rates pattern as update-material-rate.ts,
- * scoped to the profit_margin field.
+ * Chat-driven (over WhatsApp) update of a Material's profit margin
+ * percentage. Same List Materials + PATCH .../rates pattern as
+ * update-material-rate.ts, scoped to the profit_margin field.
  *
- * See new-quotation.ts for required environment variable / credentials.
+ * See new-quotation.ts for required environment variables / credentials
+ * (this workflow doesn't need Supabase Storage, only WhatsApp Business
+ * Cloud, OpenAI, and CNC Backend API Key).
  */
 
-import { workflow, node, trigger, sticky, newCredential, languageModel, memory, tool, fromAi, expr } from '@n8n/workflow-sdk';
+import { workflow, node, trigger, sticky, newCredential, placeholder, languageModel, memory, tool, fromAi, nodeJson, expr } from '@n8n/workflow-sdk';
 
-const chatTrigger = trigger({
-  type: '@n8n/n8n-nodes-langchain.chatTrigger',
-  version: 1.4,
+const whatsAppTrigger = trigger({
+  type: 'n8n-nodes-base.whatsAppTrigger',
+  version: 1,
   config: {
-    name: 'Employee Chat (test stand-in for WhatsApp)',
-    parameters: {
-      public: false,
-      options: { responseMode: 'streaming', title: 'CNC Shop Copilot', subtitle: 'Update a material profit margin.' }
-    }
+    name: 'WhatsApp Trigger',
+    parameters: { updates: ['messages'] },
+    credentials: { whatsAppTriggerApi: newCredential('WhatsApp Business Cloud') }
   },
-  output: [{ chatInput: 'Set mild steel profit margin to 30 percent', sessionId: 'abc-123' }]
+  output: [{ messages: [{ from: '911234567890', type: 'text', text: { body: 'Set mild steel profit margin to 30 percent' } }] }]
 });
 
 const openAiModel = languageModel({
@@ -39,7 +40,10 @@ const openAiModel = languageModel({
 const conversationMemory = memory({
   type: '@n8n/n8n-nodes-langchain.memoryBufferWindow',
   version: 1.4,
-  config: { name: 'Conversation Memory', parameters: { sessionIdType: 'fromInput', contextWindowLength: 10 } }
+  config: {
+    name: 'Conversation Memory',
+    parameters: { sessionIdType: 'customKey', sessionKey: nodeJson(whatsAppTrigger, 'messages.0.from'), contextWindowLength: 10 }
+  }
 });
 
 const listMaterialsTool = tool({
@@ -55,12 +59,7 @@ const listMaterialsTool = tool({
       sendHeaders: true,
       specifyHeaders: 'keypair',
       headerParameters: {
-        parameters: [
-          {
-            name: 'X-Employee-Phone',
-            value: expr("{{ $('Employee Chat (test stand-in for WhatsApp)').item.json.sessionId }}")
-          }
-        ]
+        parameters: [{ name: 'X-Employee-Phone', value: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}") }]
       }
     },
     credentials: { httpHeaderAuth: newCredential('CNC Backend API Key') }
@@ -82,22 +81,13 @@ const updateProfitMarginTool = tool({
       sendHeaders: true,
       specifyHeaders: 'keypair',
       headerParameters: {
-        parameters: [
-          {
-            name: 'X-Employee-Phone',
-            value: expr("{{ $('Employee Chat (test stand-in for WhatsApp)').item.json.sessionId }}")
-          }
-        ]
+        parameters: [{ name: 'X-Employee-Phone', value: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}") }]
       },
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
       jsonBody: {
-        profit_margin: fromAi(
-          'profit_margin',
-          'New profit margin percentage for this material, e.g. 25 for 25%',
-          'number'
-        )
+        profit_margin: fromAi('profit_margin', 'New profit margin percentage for this material, e.g. 25 for 25%', 'number')
       }
     },
     credentials: { httpHeaderAuth: newCredential('CNC Backend API Key') }
@@ -110,10 +100,11 @@ const marginAgent = node({
   config: {
     name: 'Profit Margin Assistant',
     parameters: {
-      promptType: 'auto',
+      promptType: 'define',
+      text: expr('{{ $json.messages[0].text.body }}'),
       options: {
         systemMessage:
-          "You are the CNC Shop Copilot profit margin assistant. Employees use you to update a material's profit margin percentage.\n\n" +
+          "You are the CNC Shop Copilot profit margin assistant. Employees use you to update a material's profit margin percentage over WhatsApp.\n\n" +
           'Steps:\n' +
           '1. Ask which material the employee wants to update, if not already stated.\n' +
           '2. Call List Materials to find the material by name and get its numeric id. If no material matches, tell the employee and ask them to confirm the exact name.\n' +
@@ -128,16 +119,35 @@ const marginAgent = node({
   output: [{ output: 'Updated Mild Steel: profit margin is now 30% (was 25%).' }]
 });
 
-const phase5Note = sticky(
-  '## Phase 5 handoff\n' +
-    '- Swap "Employee Chat" for the WhatsApp Trigger node; the AI Agent and tools stay the same.\n' +
-    '- X-Employee-Phone currently reuses the chat sessionId as a stand-in -- point it at ' +
-    "nodeJson(whatsAppTrigger, 'messages.0.from') once on WhatsApp.",
-  [chatTrigger, marginAgent],
+const sendReply = node({
+  type: 'n8n-nodes-base.whatsApp',
+  version: 1.1,
+  config: {
+    name: 'Send WhatsApp Reply',
+    parameters: {
+      resource: 'message',
+      operation: 'send',
+      phoneNumberId: placeholder('Your WhatsApp Business phone number ID from the Meta App dashboard'),
+      recipientPhoneNumber: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}"),
+      messageType: 'text',
+      textBody: expr('{{ $json.output }}')
+    },
+    credentials: { whatsAppApi: newCredential('WhatsApp Business Cloud') }
+  },
+  output: [{ messages: [{ id: 'wamid.reply123' }] }]
+});
+
+const setupNote = sticky(
+  '## Setup required before activating\n' +
+    '- Credentials: "WhatsApp Business Cloud" (whatsAppTriggerApi + whatsAppApi), "OpenAI", "CNC Backend API Key".\n' +
+    '- Env var: FASTAPI_BASE_URL.\n' +
+    "- Fill in Send WhatsApp Reply's phoneNumberId placeholder with your Business phone number ID.",
+  [whatsAppTrigger, marginAgent, sendReply],
   { color: 5 }
 );
 
 export default workflow('cnc-update-profit-margin', 'CNC Shop Copilot - Update Profit Margin')
-  .add(chatTrigger)
+  .add(whatsAppTrigger)
   .to(marginAgent)
-  .add(phase5Note);
+  .to(sendReply)
+  .add(setupNote);

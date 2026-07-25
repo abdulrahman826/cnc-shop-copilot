@@ -14,9 +14,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """Typed application settings, populated from the environment.
 
-    Fields reserved for later phases (WhatsApp, vision AI) are declared now so
-    the full configuration surface is visible in one place, even though
-    nothing consumes them until those phases land.
+    Fields reserved for a later phase (vision AI) are declared now so the
+    full configuration surface is visible in one place, even though nothing
+    consumes them until that phase lands. WhatsApp credentials deliberately
+    live only in n8n (its own whatsAppApi/whatsAppTriggerApi credentials) --
+    this backend never talks to WhatsApp directly; n8n receives messages,
+    downloads media, and sends replies, then calls this API exactly like
+    any other client, so there's nothing WhatsApp-specific for it to hold.
     """
 
     model_config = SettingsConfigDict(
@@ -54,11 +58,6 @@ class Settings(BaseSettings):
         default="http://localhost:3000",
         description="Comma-separated list of allowed origins.",
     )
-
-    # --- Phase 5: WhatsApp Cloud API (unused until Phase 5) ---
-    whatsapp_cloud_api_token: str = ""
-    whatsapp_phone_number_id: str = ""
-    whatsapp_verify_token: str = ""
 
     # --- Phase 6: Vision AI provider (unused until Phase 6) ---
     vision_api_provider: str = ""

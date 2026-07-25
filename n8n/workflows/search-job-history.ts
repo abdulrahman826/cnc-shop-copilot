@@ -1,28 +1,29 @@
 /**
  * CNC Shop Copilot - Search Job History
  *
- * n8n workflow ID: jhTFCLeBDkSy7Fqn
- * URL: https://abdulrahman08.app.n8n.cloud/workflow/jhTFCLeBDkSy7Fqn
+ * n8n workflow ID: FfjF2hUjGRU5IgPl
+ * URL: https://abdulrahman08.app.n8n.cloud/workflow/FfjF2hUjGRU5IgPl
+ * (Supersedes the Phase 4 Chat Trigger draft, archived as jhTFCLeBDkSy7Fqn.)
  *
- * Chat-driven search of quotation history by customer name, quotation
- * number, and/or date range, via FastAPI's GET /api/v1/quotations.
+ * Chat-driven (over WhatsApp) search of quotation history by customer name,
+ * quotation number, and/or date range, via FastAPI's GET /api/v1/quotations.
  *
- * See new-quotation.ts for required environment variable / credentials.
+ * See new-quotation.ts for required environment variables / credentials
+ * (this workflow doesn't need Supabase Storage, only WhatsApp Business
+ * Cloud, OpenAI, and CNC Backend API Key).
  */
 
-import { workflow, node, trigger, sticky, newCredential, languageModel, memory, tool, fromAi, expr } from '@n8n/workflow-sdk';
+import { workflow, node, trigger, sticky, newCredential, placeholder, languageModel, memory, tool, fromAi, nodeJson, expr } from '@n8n/workflow-sdk';
 
-const chatTrigger = trigger({
-  type: '@n8n/n8n-nodes-langchain.chatTrigger',
-  version: 1.4,
+const whatsAppTrigger = trigger({
+  type: 'n8n-nodes-base.whatsAppTrigger',
+  version: 1,
   config: {
-    name: 'Employee Chat (test stand-in for WhatsApp)',
-    parameters: {
-      public: false,
-      options: { responseMode: 'streaming', title: 'CNC Shop Copilot', subtitle: 'Search quotation history.' }
-    }
+    name: 'WhatsApp Trigger',
+    parameters: { updates: ['messages'] },
+    credentials: { whatsAppTriggerApi: newCredential('WhatsApp Business Cloud') }
   },
-  output: [{ chatInput: 'Find quotations for Sharma Industries', sessionId: 'abc-123' }]
+  output: [{ messages: [{ from: '911234567890', type: 'text', text: { body: 'Find quotations for Sharma Industries' } }] }]
 });
 
 const openAiModel = languageModel({
@@ -38,7 +39,10 @@ const openAiModel = languageModel({
 const conversationMemory = memory({
   type: '@n8n/n8n-nodes-langchain.memoryBufferWindow',
   version: 1.4,
-  config: { name: 'Conversation Memory', parameters: { sessionIdType: 'fromInput', contextWindowLength: 10 } }
+  config: {
+    name: 'Conversation Memory',
+    parameters: { sessionIdType: 'customKey', sessionKey: nodeJson(whatsAppTrigger, 'messages.0.from'), contextWindowLength: 10 }
+  }
 });
 
 const searchQuotationsTool = tool({
@@ -54,33 +58,16 @@ const searchQuotationsTool = tool({
       sendHeaders: true,
       specifyHeaders: 'keypair',
       headerParameters: {
-        parameters: [
-          {
-            name: 'X-Employee-Phone',
-            value: expr("{{ $('Employee Chat (test stand-in for WhatsApp)').item.json.sessionId }}")
-          }
-        ]
+        parameters: [{ name: 'X-Employee-Phone', value: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}") }]
       },
       sendQuery: true,
       specifyQuery: 'keypair',
       queryParameters: {
         parameters: [
-          {
-            name: 'customer_name',
-            value: fromAi('customer_name', 'Filter by customer name (partial match) -- omit if not searching by customer', 'string')
-          },
-          {
-            name: 'quotation_number',
-            value: fromAi('quotation_number', 'Filter by quotation number (partial match) -- omit if not searching by number', 'string')
-          },
-          {
-            name: 'date_from',
-            value: fromAi('date_from', 'Only quotations on or after this date (YYYY-MM-DD) -- omit if not filtering by date', 'string')
-          },
-          {
-            name: 'date_to',
-            value: fromAi('date_to', 'Only quotations on or before this date (YYYY-MM-DD) -- omit if not filtering by date', 'string')
-          }
+          { name: 'customer_name', value: fromAi('customer_name', 'Filter by customer name (partial match) -- omit if not searching by customer', 'string') },
+          { name: 'quotation_number', value: fromAi('quotation_number', 'Filter by quotation number (partial match) -- omit if not searching by number', 'string') },
+          { name: 'date_from', value: fromAi('date_from', 'Only quotations on or after this date (YYYY-MM-DD) -- omit if not filtering by date', 'string') },
+          { name: 'date_to', value: fromAi('date_to', 'Only quotations on or before this date (YYYY-MM-DD) -- omit if not filtering by date', 'string') }
         ]
       }
     },
@@ -94,10 +81,11 @@ const searchAgent = node({
   config: {
     name: 'Job History Assistant',
     parameters: {
-      promptType: 'auto',
+      promptType: 'define',
+      text: expr('{{ $json.messages[0].text.body }}'),
       options: {
         systemMessage:
-          'You are the CNC Shop Copilot job history assistant. Employees ask you to find past quotations by ' +
+          'You are the CNC Shop Copilot job history assistant. Employees ask you over WhatsApp to find past quotations by ' +
           'customer name, quotation number, and/or date range.\n\n' +
           'Ask the employee what they want to search by if it is not clear from their message. Call Search Quotations ' +
           'with whichever filters they gave -- never invent a customer name, quotation number, or date. ' +
@@ -110,16 +98,35 @@ const searchAgent = node({
   output: [{ output: 'Found 1 quotation: Q-2026-0100, Sharma Industries, 2026-01-15, total 1383.13' }]
 });
 
-const phase5Note = sticky(
-  '## Phase 5 handoff\n' +
-    '- Swap "Employee Chat" for the WhatsApp Trigger node; the AI Agent and tool stay the same.\n' +
-    '- X-Employee-Phone currently reuses the chat sessionId as a stand-in -- point it at ' +
-    "nodeJson(whatsAppTrigger, 'messages.0.from') once on WhatsApp.",
-  [chatTrigger, searchAgent],
+const sendReply = node({
+  type: 'n8n-nodes-base.whatsApp',
+  version: 1.1,
+  config: {
+    name: 'Send WhatsApp Reply',
+    parameters: {
+      resource: 'message',
+      operation: 'send',
+      phoneNumberId: placeholder('Your WhatsApp Business phone number ID from the Meta App dashboard'),
+      recipientPhoneNumber: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}"),
+      messageType: 'text',
+      textBody: expr('{{ $json.output }}')
+    },
+    credentials: { whatsAppApi: newCredential('WhatsApp Business Cloud') }
+  },
+  output: [{ messages: [{ id: 'wamid.reply123' }] }]
+});
+
+const setupNote = sticky(
+  '## Setup required before activating\n' +
+    '- Credentials: "WhatsApp Business Cloud" (whatsAppTriggerApi + whatsAppApi), "OpenAI", "CNC Backend API Key".\n' +
+    '- Env var: FASTAPI_BASE_URL.\n' +
+    "- Fill in Send WhatsApp Reply's phoneNumberId placeholder with your Business phone number ID.",
+  [whatsAppTrigger, searchAgent, sendReply],
   { color: 5 }
 );
 
 export default workflow('cnc-search-job-history', 'CNC Shop Copilot - Search Job History')
-  .add(chatTrigger)
+  .add(whatsAppTrigger)
   .to(searchAgent)
-  .add(phase5Note);
+  .to(sendReply)
+  .add(setupNote);

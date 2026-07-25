@@ -102,29 +102,41 @@ per design) as the shop's only real cost basis, and laser cutting charges
 as pure margin -- the spec doesn't define a cost for laser cutting itself,
 only a charge to the customer.
 
-## n8n workflows (Phase 4)
+## n8n workflows (Phases 4-5)
 
 Six workflows, built and created directly in n8n via its MCP tools; the SDK
 source for each lives in [`n8n/workflows/`](../n8n/workflows/) (see that
 folder's README for details, setup steps, and workflow URLs). The four
 employee-facing ones (New Quotation, Update Material Rate, Update Profit
-Margin, Search Job History) share one shape: an AI Agent with short-term
-memory talks to the employee and calls HTTP Request Tool nodes that hit the
-FastAPI endpoints above -- **the agent never calculates anything**; it only
+Margin, Search Job History) share one shape: a **WhatsApp Trigger** feeds
+an AI Agent with short-term memory (keyed by the sender's WhatsApp number)
+that talks to the employee and calls HTTP Request Tool nodes that hit the
+FastAPI endpoints above, then an explicit **Send WhatsApp Reply** node
+delivers the response. **The agent never calculates anything**; it only
 collects the required fields through conversation and lets the backend do
 the arithmetic, matching the spec's "AI must never guess dimensions" / "do
 NOT use AI for calculations" requirements. Monthly Admin Report is plain
-scheduled automation with no AI involved.
+scheduled automation (Schedule Trigger -> HTTP Request -> Set -> Send
+WhatsApp Message) with no AI involved.
 
-Every conversational workflow uses n8n's built-in Chat Trigger rather than
-WhatsApp, since Phase 5 (WhatsApp integration) hasn't happened yet -- each
-workflow has an in-canvas sticky note marking the exact handoff points
-(swap the trigger, point `X-Employee-Phone` at the real sender). Generate
-PDF's second tool call depends on a Phase 7 endpoint that doesn't exist
-yet and is expected to 404 until then; Monthly Admin Report fetches and
-formats the report but doesn't send it anywhere yet, since no admin
-notification channel beyond WhatsApp was specified and WhatsApp send isn't
-wired until Phase 5. Both are documented, expected gaps, not bugs.
+**File uploads (Phase 5)**: New Quotation detects when the incoming
+WhatsApp message carries an image or document, downloads it via WhatsApp's
+Media API, and re-uploads it to **Supabase Storage** (the same Supabase
+project already used for Postgres), then injects the resulting public URL
+into the conversation as a system note. The employee never types a URL;
+the agent extracts it from context when calling the Create Quotation tool.
+This means the backend needs zero WhatsApp- or storage-specific
+configuration -- n8n owns both integrations with its own credentials
+(`whatsAppTriggerApi`/`whatsAppApi`, and a Bearer-auth Supabase Storage
+credential) and only ever hands FastAPI a final URL string, exactly like
+any other input field.
+
+Generate PDF's second tool call depends on a Phase 7 endpoint that doesn't
+exist yet and is expected to 404 until then -- documented, not a bug. New
+Quotation's media-handling path (WhatsApp Media API download +
+predefinedCredentialType reuse for the download step) could not be tested
+live, since no WhatsApp Business Account or Supabase project is connected
+in this environment -- verify against real accounts before relying on it.
 
 ## Phase roadmap
 
@@ -140,8 +152,11 @@ wired until Phase 5. Both are documented, expected gaps, not bugs.
 - [x] **Phase 4 — n8n workflows**: New Quotation, Update Material Rate, Update
       Profit Margin, Search Job History, Generate PDF, Monthly Admin Report --
       all built and created in n8n; see `n8n/workflows/`.
-- [ ] **Phase 5 — WhatsApp integration**: n8n <-> WhatsApp Cloud API wiring
-      for inbound/outbound messages and file uploads.
+- [x] **Phase 5 — WhatsApp integration**: all five active-trigger workflows
+      rebuilt on the real WhatsApp Trigger + Send WhatsApp Reply/Message
+      nodes; New Quotation adds WhatsApp media download + Supabase Storage
+      upload for design files. Backend needed zero changes -- n8n owns
+      WhatsApp/storage credentials entirely; see `n8n/workflows/README.md`.
 - [ ] **Phase 6 — AI vision integration**: vision model estimates metal area
       from the uploaded design; all arithmetic stays in the service layer.
 - [ ] **Phase 7 — PDF generation**: ReportLab-based quotation PDFs.

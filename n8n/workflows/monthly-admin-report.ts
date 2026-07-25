@@ -1,24 +1,27 @@
 /**
  * CNC Shop Copilot - Monthly Admin Report
  *
- * n8n workflow ID: tvUgYYrjkZy70956
- * URL: https://abdulrahman08.app.n8n.cloud/workflow/tvUgYYrjkZy70956
+ * n8n workflow ID: mR20SB5AOhCFcfIT
+ * URL: https://abdulrahman08.app.n8n.cloud/workflow/mR20SB5AOhCFcfIT
+ * (Supersedes the Phase 4 draft with no delivery channel, archived as
+ * tvUgYYrjkZy70956.)
  *
  * Runs on the 1st of every month at 08:00, fetches FastAPI's
- * GET /api/v1/admin/reports/monthly for the PREVIOUS calendar month, and
- * formats it into readable text.
- *
- * Delivery channel is an open Phase 5 decision -- the spec names WhatsApp
- * as the only interface and WhatsApp send isn't wired until Phase 5, and
- * no Slack/email channel was specified. See the in-workflow sticky note.
+ * GET /api/v1/admin/reports/monthly for the PREVIOUS calendar month,
+ * formats it into readable text, and now (Phase 5) sends it to the admin
+ * via WhatsApp -- resolving the Phase 4 open item where this workflow had
+ * no delivery channel (WhatsApp send wasn't available yet).
  *
  * Requires (configure in n8n before activating):
  * - Environment variable FASTAPI_BASE_URL
  * - Credential "CNC Backend API Key" (httpHeaderAuth), same as the other
  *   workflows
- * - The X-Employee-Phone header value replaced with a real admin user's
- *   phone number (role=admin) -- it's left as a placeholder() since a
- *   Schedule Trigger has no session/user context to read it from
+ * - Credential "WhatsApp Business Cloud" (whatsAppApi only -- this workflow
+ *   has no trigger, so whatsAppTriggerApi isn't needed)
+ * - Three placeholders filled in via the n8n UI: Fetch Monthly Admin
+ *   Report's X-Employee-Phone (a real admin phone number, role=admin),
+ *   Send Report to Admin's phoneNumberId (your Business phone number ID)
+ *   and recipientPhoneNumber (who receives the report)
  */
 
 import { workflow, node, trigger, sticky, newCredential, placeholder, expr } from '@n8n/workflow-sdk';
@@ -126,15 +129,35 @@ const formatReportText = node({
   ]
 });
 
-const deliveryNote = sticky(
-  '## Delivery channel: Phase 5 decision\n' +
-    'This workflow fetches and formats the report but does not yet send it anywhere -- there is no admin ' +
-    'notification channel decided in the spec (WhatsApp send is Phase 5; no Slack/email channel was specified). ' +
-    "Once Phase 5 wires WhatsApp send, add a WhatsApp Business Cloud node here sending {{ $json.report }} to the " +
-    "admin's number. Until then, check this workflow's execution history for the formatted report each month.\n\n" +
-    "X-Employee-Phone above is a placeholder -- fill it in with a real admin user's phone number " +
-    "(role=admin in the users table) once this workflow is activated.",
-  [monthlyScheduleTrigger, fetchMonthlyReport, formatReportText],
+const sendReportToAdmin = node({
+  type: 'n8n-nodes-base.whatsApp',
+  version: 1.1,
+  config: {
+    name: 'Send Report to Admin',
+    parameters: {
+      resource: 'message',
+      operation: 'send',
+      phoneNumberId: placeholder('Your WhatsApp Business phone number ID from the Meta App dashboard'),
+      recipientPhoneNumber: placeholder(
+        "Admin's WhatsApp phone number to receive the monthly report, e.g. +91XXXXXXXXXX"
+      ),
+      messageType: 'text',
+      textBody: expr('{{ $json.report }}')
+    },
+    credentials: { whatsAppApi: newCredential('WhatsApp Business Cloud') }
+  },
+  output: [{ messages: [{ id: 'wamid.report123' }] }]
+});
+
+const setupNote = sticky(
+  '## Setup required before activating\n' +
+    '- Credentials: "WhatsApp Business Cloud" (whatsAppApi -- no trigger credential needed here, this workflow ' +
+    'only sends), "CNC Backend API Key".\n' +
+    '- Env var: FASTAPI_BASE_URL.\n' +
+    "- Three placeholders to fill in: Fetch Monthly Admin Report's X-Employee-Phone (a real admin phone number, " +
+    "role=admin in the users table), Send Report to Admin's phoneNumberId (your Business phone number ID) and " +
+    'recipientPhoneNumber (who receives the report -- may be the same admin number or a distribution number).',
+  [monthlyScheduleTrigger, fetchMonthlyReport, formatReportText, sendReportToAdmin],
   { color: 5 }
 );
 
@@ -142,4 +165,5 @@ export default workflow('cnc-monthly-admin-report', 'CNC Shop Copilot - Monthly 
   .add(monthlyScheduleTrigger)
   .to(fetchMonthlyReport)
   .to(formatReportText)
-  .add(deliveryNote);
+  .to(sendReportToAdmin)
+  .add(setupNote);

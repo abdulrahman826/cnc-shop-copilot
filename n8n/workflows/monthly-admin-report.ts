@@ -13,7 +13,9 @@
  * no delivery channel (WhatsApp send wasn't available yet).
  *
  * Requires (configure in n8n before activating):
- * - Environment variable FASTAPI_BASE_URL
+ * - Backend URL is hardcoded to https://cnc-shop-copilot.onrender.com in
+ *   the Fetch Monthly Admin Report node (n8n Cloud doesn't expose OS
+ *   environment variables) -- update it if the backend is redeployed.
  * - Credential "CNC Backend API Key" (httpHeaderAuth), same as the other
  *   workflows
  * - Credential "WhatsApp Business Cloud" (whatsAppApi only -- this workflow
@@ -49,7 +51,8 @@ const fetchMonthlyReport = node({
     name: 'Fetch Monthly Admin Report',
     parameters: {
       method: 'GET',
-      url: expr('{{ $env.FASTAPI_BASE_URL }}/api/v1/admin/reports/monthly'),
+      // Hardcoded (n8n Cloud has no OS env vars) -- update if redeployed.
+      url: 'https://cnc-shop-copilot.onrender.com/api/v1/admin/reports/monthly',
       authentication: 'genericCredentialType',
       genericAuthType: 'httpHeaderAuth',
       sendHeaders: true,

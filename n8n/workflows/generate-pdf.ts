@@ -14,9 +14,12 @@
  * dependency). This workflow will 404 on that call until Phase 7 lands --
  * that is expected, not a bug in this workflow.
  *
- * See new-quotation.ts for required environment variables / credentials
- * (this workflow doesn't need Supabase Storage, only WhatsApp Business
- * Cloud, OpenAI, and CNC Backend API Key).
+ * Backend URL is hardcoded to https://cnc-shop-copilot.onrender.com in the
+ * Get Quotation / Generate Quotation PDF nodes (n8n Cloud doesn't expose OS
+ * environment variables) -- update those if the backend is redeployed.
+ * See new-quotation.ts for the other required credentials (this workflow
+ * doesn't need Supabase Storage, only WhatsApp Business Cloud, OpenAI, and
+ * CNC Backend API Key).
  */
 
 import { workflow, node, trigger, sticky, newCredential, placeholder, languageModel, memory, tool, fromAi, nodeJson, expr } from '@n8n/workflow-sdk';
@@ -59,7 +62,7 @@ const getQuotationTool = tool({
     parameters: {
       method: 'GET',
       url: expr(
-        "{{ $env.FASTAPI_BASE_URL }}/api/v1/quotations/{{ $fromAI('quotation_number', 'The quotation number to look up, e.g. Q-2026-0001', 'string') }}"
+        "https://cnc-shop-copilot.onrender.com/api/v1/quotations/{{ $fromAI('quotation_number', 'The quotation number to look up, e.g. Q-2026-0001', 'string') }}"
       ),
       authentication: 'genericCredentialType',
       genericAuthType: 'httpHeaderAuth',
@@ -81,7 +84,7 @@ const generatePdfTool = tool({
     parameters: {
       method: 'POST',
       url: expr(
-        "{{ $env.FASTAPI_BASE_URL }}/api/v1/quotations/{{ $fromAI('quotation_number', 'The quotation number to generate a PDF for, e.g. Q-2026-0001', 'string') }}/pdf"
+        "https://cnc-shop-copilot.onrender.com/api/v1/quotations/{{ $fromAI('quotation_number', 'The quotation number to generate a PDF for, e.g. Q-2026-0001', 'string') }}/pdf"
       ),
       authentication: 'genericCredentialType',
       genericAuthType: 'httpHeaderAuth',

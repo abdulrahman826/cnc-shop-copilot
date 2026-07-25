@@ -70,35 +70,45 @@ file URL as a plain string in `uploaded_file_url`.
   credential can be reused via `predefinedCredentialType` on a plain HTTP
   Request node to download the temporary media URL).
 
-## Setup required before activating any of these workflows
+## Current live status
 
-1. **Environment variables** on the n8n instance:
-   - `FASTAPI_BASE_URL` (e.g. `https://api.yourshop.example.com`) --
-     points every HTTP Request/Tool node at your deployed backend. Not set
-     yet since the backend isn't deployed anywhere n8n can reach in this
-     environment.
-   - `SUPABASE_URL` and `SUPABASE_STORAGE_BUCKET` (New Quotation only) --
-     the bucket must already exist and be **public** (or the public URL
-     built in "Build Agent Input (With File)" won't resolve).
-2. **Credential "WhatsApp Business Cloud"**: needs both a `whatsAppTriggerApi`
+- **Backend**: deployed to Render at `https://cnc-shop-copilot.onrender.com`
+  (confirmed via `/health` and an authenticated `/api/v1/materials` call).
+  Since n8n Cloud doesn't expose OS environment variables to users, every
+  HTTP node's URL is **hardcoded** to this address rather than reading
+  `$env.FASTAPI_BASE_URL` -- if the backend is ever redeployed elsewhere,
+  update the URL directly in each node listed in that workflow's file
+  header comment.
+- **Database**: real Supabase Postgres project, both Alembic migrations
+  applied.
+- **Admin user**: `Shaikh Abdul Rahman` (`919010100980`, `role=admin`)
+  exists in the database -- use this number for `X-Employee-Phone` fields
+  and as the Monthly Admin Report recipient.
+- **Not yet done**: WhatsApp Business Cloud credentials, Supabase Storage
+  bucket/credential, OpenAI credential, and the `phoneNumberId` placeholders
+  -- see below.
+
+## Setup still required before activating any of these workflows
+
+1. **Credential "WhatsApp Business Cloud"**: needs both a `whatsAppTriggerApi`
    sub-credential (Client ID/Secret, for the trigger) and a `whatsAppApi`
    sub-credential (access token, for sending messages and fetching media) --
    see Meta's WhatsApp Business Platform setup docs for obtaining these.
-3. **Credential "Supabase Storage"** (Generic Bearer Auth): the Supabase
-   project's service role key. New Quotation only.
-4. **Credential "CNC Backend API Key"** (Header Auth): header name
-   `X-API-Key`, value matching the backend's `INTERNAL_API_KEY` (see
-   `backend/.env.example`).
-5. **Credential "OpenAI"**: an OpenAI API key, for the AI Agent's chat
+2. **Credential "Supabase Storage"** (Generic Bearer Auth): the Supabase
+   project's service role key. New Quotation only. Also needs the
+   `SUPABASE_URL`/`SUPABASE_STORAGE_BUCKET` environment variables set (or,
+   given n8n Cloud's env-var limitation above, hardcoded the same way the
+   backend URL was) -- the bucket must already exist and be **public**.
+3. **Credential "CNC Backend API Key"** (Header Auth): header name
+   `X-API-Key`, value matching the backend's `INTERNAL_API_KEY` (already
+   configured and tested against the live Render deployment).
+4. **Credential "OpenAI"**: an OpenAI API key, for the AI Agent's chat
    model (all workflows except Monthly Admin Report, which has no AI
    Agent).
-6. At least one admin `User` row must already exist in the database
-   (materials can only be created by an admin) -- see
-   `backend/README.md` for the one-off SQL insert.
-7. **Placeholders to fill in via the n8n UI** (each node shows which):
+5. **Placeholders to fill in via the n8n UI** (each node shows which):
    - Every "Send WhatsApp Reply"/"Send Report to Admin" node's
      `phoneNumberId` -- your WhatsApp Business phone number ID from the
      Meta App dashboard.
-   - Monthly Admin Report's `X-Employee-Phone` (a real admin's phone
-     number, `role=admin`) and its "Send Report to Admin" node's
-     `recipientPhoneNumber` (who should receive the report).
+   - Monthly Admin Report's `X-Employee-Phone` and its "Send Report to
+     Admin" node's `recipientPhoneNumber` -- both should be `919010100980`
+     (the admin user above) unless you want the report going elsewhere.

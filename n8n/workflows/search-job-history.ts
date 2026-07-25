@@ -8,9 +8,12 @@
  * Chat-driven (over WhatsApp) search of quotation history by customer name,
  * quotation number, and/or date range, via FastAPI's GET /api/v1/quotations.
  *
- * See new-quotation.ts for required environment variables / credentials
- * (this workflow doesn't need Supabase Storage, only WhatsApp Business
- * Cloud, OpenAI, and CNC Backend API Key).
+ * Backend URL is hardcoded to https://cnc-shop-copilot.onrender.com in the
+ * Search Quotations node (n8n Cloud doesn't expose OS environment
+ * variables) -- update it if the backend is redeployed.
+ * See new-quotation.ts for the other required credentials (this workflow
+ * doesn't need Supabase Storage, only WhatsApp Business Cloud, OpenAI, and
+ * CNC Backend API Key).
  */
 
 import { workflow, node, trigger, sticky, newCredential, placeholder, languageModel, memory, tool, fromAi, nodeJson, expr } from '@n8n/workflow-sdk';
@@ -52,7 +55,8 @@ const searchQuotationsTool = tool({
     name: 'Search Quotations',
     parameters: {
       method: 'GET',
-      url: expr('{{ $env.FASTAPI_BASE_URL }}/api/v1/quotations'),
+      // Hardcoded (n8n Cloud has no OS env vars) -- update if redeployed.
+      url: 'https://cnc-shop-copilot.onrender.com/api/v1/quotations',
       authentication: 'genericCredentialType',
       genericAuthType: 'httpHeaderAuth',
       sendHeaders: true,

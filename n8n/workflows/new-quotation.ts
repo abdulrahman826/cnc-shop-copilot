@@ -18,8 +18,13 @@
  * a URL, and the agent extracts it from context when calling the tool.
  *
  * Requires (configure in n8n before activating):
- * - Environment variables FASTAPI_BASE_URL, SUPABASE_URL,
- *   SUPABASE_STORAGE_BUCKET (bucket must exist and be public)
+ * - Backend URL is hardcoded to https://cnc-shop-copilot.onrender.com
+ *   (n8n Cloud doesn't expose OS environment variables to users, so
+ *   $env.FASTAPI_BASE_URL isn't usable here -- update the Create Quotation
+ *   node's url if the backend is ever redeployed elsewhere)
+ * - Environment variables SUPABASE_URL, SUPABASE_STORAGE_BUCKET (bucket
+ *   must exist and be public) -- still needed for the Supabase Storage
+ *   upload step, not yet configured
  * - Credential "WhatsApp Business Cloud" (whatsAppTriggerApi + whatsAppApi)
  * - Credential "Supabase Storage" (httpBearerAuth, service role key)
  * - Credential "OpenAI" (openAiApi)
@@ -262,7 +267,11 @@ const createQuotationTool = tool({
     name: 'Create Quotation',
     parameters: {
       method: 'POST',
-      url: expr('{{ $env.FASTAPI_BASE_URL }}/api/v1/quotations'),
+      // n8n Cloud doesn't expose OS environment variables to users (that's a
+      // self-hosted-only feature) -- hardcoded to the deployed Render URL,
+      // which is stable and not a secret. Update here if the backend is
+      // ever redeployed elsewhere.
+      url: 'https://cnc-shop-copilot.onrender.com/api/v1/quotations',
       authentication: 'genericCredentialType',
       genericAuthType: 'httpHeaderAuth',
       sendHeaders: true,

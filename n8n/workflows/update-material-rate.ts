@@ -10,9 +10,12 @@
  * PATCH /api/v1/materials/{id}/rates. The backend automatically records
  * every change in MaterialPriceHistory -- this workflow does not need to.
  *
- * See new-quotation.ts for required environment variables / credentials
- * (this workflow doesn't need Supabase Storage, only WhatsApp Business
- * Cloud, OpenAI, and CNC Backend API Key).
+ * Backend URL is hardcoded to https://cnc-shop-copilot.onrender.com in the
+ * List Materials / Update Material Rate nodes (n8n Cloud doesn't expose OS
+ * environment variables) -- update those if the backend is redeployed.
+ * See new-quotation.ts for the other required credentials (this workflow
+ * doesn't need Supabase Storage, only WhatsApp Business Cloud, OpenAI, and
+ * CNC Backend API Key).
  */
 
 import { workflow, node, trigger, sticky, newCredential, placeholder, languageModel, memory, tool, fromAi, nodeJson, expr } from '@n8n/workflow-sdk';
@@ -54,7 +57,8 @@ const listMaterialsTool = tool({
     name: 'List Materials',
     parameters: {
       method: 'GET',
-      url: expr('{{ $env.FASTAPI_BASE_URL }}/api/v1/materials'),
+      // Hardcoded (n8n Cloud has no OS env vars) -- update if redeployed.
+      url: 'https://cnc-shop-copilot.onrender.com/api/v1/materials',
       authentication: 'genericCredentialType',
       genericAuthType: 'httpHeaderAuth',
       sendHeaders: true,
@@ -75,7 +79,7 @@ const updateMaterialRateTool = tool({
     parameters: {
       method: 'PATCH',
       url: expr(
-        "{{ $env.FASTAPI_BASE_URL }}/api/v1/materials/{{ $fromAI('material_id', 'Numeric ID of the material to update, resolved via the List Materials tool', 'number') }}/rates"
+        "https://cnc-shop-copilot.onrender.com/api/v1/materials/{{ $fromAI('material_id', 'Numeric ID of the material to update, resolved via the List Materials tool', 'number') }}/rates"
       ),
       authentication: 'genericCredentialType',
       genericAuthType: 'httpHeaderAuth',

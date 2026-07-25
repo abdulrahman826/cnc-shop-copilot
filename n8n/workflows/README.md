@@ -95,13 +95,10 @@ file URL as a plain string in `uploaded_file_url`.
   send node (**verified working end-to-end**, including an actual
   delivered WhatsApp message), plus New Quotation's media nodes (Get Media
   URL, Download Media) and every workflow's Send WhatsApp Reply node.
-- **Credential `whatsAppTriggerApi` (the trigger side, Client ID/Secret)**:
-  **not created yet**. This is the one remaining WhatsApp credential --
-  needed by the WhatsApp Trigger node on all 5 conversational workflows.
-  Without it, those triggers won't activate even though everything
-  downstream (Gemini, tools, backend, send) is now wired up. Found under
-  the Meta App's Basic Settings page (App ID + App Secret), not the
-  WhatsApp API Setup page.
+- **Credential "WhatsApp OAuth account"** (`whatsAppTriggerApi`, the
+  trigger side -- App ID/Secret from the Meta App's Basic Settings page,
+  distinct from the access-token-based `whatsAppApi`): created and
+  attached to the WhatsApp Trigger node on all 5 conversational workflows.
 - **Credential "Google Gemini(PaLM) Api account"** (`googlePalmApi`):
   created and attached to the Gemini Model node on all 5 conversational
   workflows -- swapped in from OpenAI per user preference
@@ -112,17 +109,20 @@ file URL as a plain string in `uploaded_file_url`.
   otherwise Meta accepts the API call (200 OK) but silently drops
   delivery. Not an issue for the other 5 workflows, since their replies
   are always triggered by an inbound message from the employee.
-- **Not yet done**: `whatsAppTriggerApi` credential (see above --
-  the one thing blocking the 5 conversational workflows from actually
-  activating) and Supabase Storage bucket/credential.
+- **All four credential types are now attached on all 5 conversational
+  workflows** (backend API key, WhatsApp send/media, WhatsApp trigger,
+  Gemini). **Not yet done**: activating/publishing those 5 workflows in
+  n8n (see below -- required for the WhatsApp Trigger to actually register
+  with Meta) and the Supabase Storage bucket/credential.
 
-## Setup still required before activating the remaining workflows
+## Setup still required
 
-1. **Credential `whatsAppTriggerApi`**: create it on any WhatsApp Trigger
-   node (New Quotation, Update Material Rate, Update Profit Margin, Search
-   Job History, or Generate PDF) using the Meta App's App ID + App Secret
-   (Basic Settings page). Once saved, select the same credential on the
-   other 4 workflows' triggers.
+1. **Activate (Publish) each of the 5 conversational workflows.** All
+   credentials are attached, but a trigger-based n8n workflow only
+   registers its webhook with Meta once it's toggled active/published --
+   manual "Execute workflow" runs in the editor don't do this. Until
+   activated, sending a real WhatsApp message to the test number won't
+   trigger anything.
 2. **Credential "Supabase Storage"** (Generic Bearer Auth): the Supabase
    project's service role key. New Quotation only. Also needs the
    `SUPABASE_URL`/`SUPABASE_STORAGE_BUCKET` environment variables set (or,

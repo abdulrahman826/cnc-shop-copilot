@@ -10,14 +10,23 @@ not the model -- this column only enforces the uniqueness constraint.
 PDF; it's included now rather than added via a later migration since it's
 core to the Quotation entity itself (job history needs to link back to the
 document it produced), not speculative functionality.
+
+`laser_charge_method` and `laser_rate_value` are a snapshot of which
+`LaserCuttingRate` was applied and at what value when this quotation was
+priced (same rationale as the material rate snapshots on `Design`).
+`laser_charge_total` is the computed charge for the whole job -- see
+`app/services/laser_charge_calculators.py` for how each method aggregates
+across the quotation's designs. `final_total` = sum of every design's
+`material_cost` + `laser_charge_total`.
 """
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, Numeric, String, Text
+from sqlalchemy import Enum, ForeignKey, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+from app.db.models.laser_cutting_rate import LaserChargeMethod
 from app.db.models.mixins import TimestampMixin
 
 if TYPE_CHECKING:
@@ -33,6 +42,13 @@ class Quotation(TimestampMixin, Base):
     customer_name: Mapped[str] = mapped_column(String(150), index=True)
 
     employee_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+
+    laser_charge_method: Mapped[LaserChargeMethod] = mapped_column(
+        Enum(LaserChargeMethod, name="quotation_laser_charge_method", native_enum=False, length=30)
+    )
+    laser_rate_value: Mapped[float] = mapped_column(Numeric(12, 2))
+    laser_charge_total: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+
     final_total: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
     pdf_url: Mapped[str | None] = mapped_column(Text, default=None)
 

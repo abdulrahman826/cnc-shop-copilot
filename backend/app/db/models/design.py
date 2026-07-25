@@ -6,11 +6,19 @@ employee supplies after being asked for them -- the system never guesses
 these from the file (see AI Vision phase 6, which only estimates the
 metal-covered fraction of the area the employee already specified).
 
-`material_rate` is a snapshot of `Material.selling_rate` at the time this
-design was priced, not a live reference -- material rates change over
-time (tracked in `MaterialPriceHistory`), and a quotation must remain
-accurate to what the customer was actually quoted even if the material's
-rate is updated afterwards.
+`material_rate` and `material_purchase_rate` are snapshots of
+`Material.selling_rate`/`purchase_rate` at the time this design was priced,
+not live references -- material rates change over time (tracked in
+`MaterialPriceHistory`), and a quotation must remain accurate to what the
+customer was actually quoted even if the material's rate is updated
+afterwards. `material_purchase_rate` isn't shown to the customer; it's the
+shop's own cost basis, kept so admin profit reports stay accurate for past
+quotations regardless of later purchase-rate changes.
+
+Laser cutting charges are NOT stored per design -- per the shop's pricing
+model, a laser charge method is chosen once for the whole quotation and
+may apply per-job (not per-design) or per-sheet/per-kg aggregated across
+every design in the job. See `Quotation.laser_charge_total`.
 """
 
 from typing import TYPE_CHECKING
@@ -43,9 +51,8 @@ class Design(TimestampMixin, Base):
     estimated_weight: Mapped[float | None] = mapped_column(Numeric(10, 3), default=None)  # kg
 
     material_rate: Mapped[float | None] = mapped_column(Numeric(12, 2), default=None)
+    material_purchase_rate: Mapped[float | None] = mapped_column(Numeric(12, 2), default=None)
     material_cost: Mapped[float | None] = mapped_column(Numeric(12, 2), default=None)
-    laser_cutting_charges: Mapped[float | None] = mapped_column(Numeric(12, 2), default=None)
-    design_total: Mapped[float | None] = mapped_column(Numeric(12, 2), default=None)
 
     quotation: Mapped["Quotation"] = relationship(back_populates="designs")
     material: Mapped["Material"] = relationship(back_populates="designs")

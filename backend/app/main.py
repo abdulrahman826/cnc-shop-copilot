@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config.settings import get_settings
 from app.core.exception_handlers import register_exception_handlers
 from app.core.logging import configure_logging
-from app.routers import health
+from app.routers import admin_reports, health, laser_cutting_rates, materials, quotations, users
 
 settings = get_settings()
 
@@ -42,10 +42,13 @@ def create_app() -> FastAPI:
     register_exception_handlers(app)
 
     app.include_router(health.router)
-    # Phase 3 adds: app.include_router(materials.router, prefix="/api/v1")
-    #               app.include_router(quotations.router, prefix="/api/v1")
-    #               app.include_router(designs.router, prefix="/api/v1")
-    #               app.include_router(users.router, prefix="/api/v1")
+
+    api_v1_prefix = "/api/v1"
+    app.include_router(users.router, prefix=api_v1_prefix)
+    app.include_router(materials.router, prefix=api_v1_prefix)
+    app.include_router(laser_cutting_rates.router, prefix=api_v1_prefix)
+    app.include_router(quotations.router, prefix=api_v1_prefix)
+    app.include_router(admin_reports.router, prefix=api_v1_prefix)
 
     return app
 

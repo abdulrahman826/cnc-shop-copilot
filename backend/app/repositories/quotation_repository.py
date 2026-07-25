@@ -2,9 +2,10 @@
 
 from datetime import date
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
+from app.db.models.design import Design
 from app.db.models.quotation import Quotation
 from app.repositories.base import BaseRepository
 
@@ -15,6 +16,27 @@ class QuotationRepository(BaseRepository[Quotation]):
     def get_by_quotation_number(self, quotation_number: str) -> Quotation | None:
         stmt = select(Quotation).where(Quotation.quotation_number == quotation_number)
         return self.db.scalars(stmt).first()
+
+    def count_for_year(self, year: int) -> int:
+        """How many quotations already exist for `year` -- used to number the next one."""
+        stmt = select(func.count()).select_from(Quotation).where(
+            func.extract("year", Quotation.created_at) == year
+        )
+        return self.db.scalar(stmt) or 0
+
+    def list_for_period(self, *, year: int, month: int) -> list[Quotation]:
+        """All quotations created in a given calendar month, with designs/materials
+        eager-loaded -- feeds the admin monthly report's aggregations."""
+        stmt = (
+            select(Quotation)
+            .options(selectinload(Quotation.designs).selectinload(Design.material))
+            .where(
+                func.extract("year", Quotation.created_at) == year,
+                func.extract("month", Quotation.created_at) == month,
+            )
+            .order_by(Quotation.created_at)
+        )
+        return list(self.db.scalars(stmt))
 
     def search(
         self,

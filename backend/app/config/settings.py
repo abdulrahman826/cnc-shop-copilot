@@ -40,6 +40,14 @@ class Settings(BaseSettings):
 
     # --- Security ---
     secret_key: str = Field(..., description="Used for signing tokens/sessions.")
+    internal_api_key: str = Field(
+        ...,
+        description=(
+            "Shared secret n8n sends as X-API-Key on every request. This backend has no "
+            "end-user login -- WhatsApp/n8n is the only client, and this key proves a "
+            "request actually came from it."
+        ),
+    )
 
     # --- CORS ---
     cors_origins: str = Field(

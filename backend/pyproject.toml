@@ -4,6 +4,10 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+# B008 (function call in a default argument) is exactly FastAPI's Depends()/
+# Query()/Header() dependency-injection idiom -- flagging every route
+# handler for it would just be noise across this whole codebase.
+ignore = ["B008"]
 
 [tool.ruff.lint.per-file-ignores]
 # Alembic revision files follow the alembic-generated script.py.mako template

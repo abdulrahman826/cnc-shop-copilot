@@ -2,7 +2,7 @@
 
 from sqlalchemy.orm import Session
 
-from app.db.models import Design, Material, Quotation, User, UserRole
+from app.db.models import Design, LaserChargeMethod, Material, Quotation, User, UserRole
 from app.repositories import (
     DesignRepository,
     MaterialPriceHistoryRepository,
@@ -128,6 +128,8 @@ def test_quotation_repository_search_by_customer_name_and_quotation_number(
             quotation_number="Q-2026-0100",
             customer_name="Sharma Industries",
             employee=employee,
+            laser_charge_method=LaserChargeMethod.FLAT_PER_DESIGN,
+            laser_rate_value=75.00,
         )
     )
     design_repo.create(

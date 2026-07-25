@@ -102,6 +102,30 @@ per design) as the shop's only real cost basis, and laser cutting charges
 as pure margin -- the spec doesn't define a cost for laser cutting itself,
 only a charge to the customer.
 
+## n8n workflows (Phase 4)
+
+Six workflows, built and created directly in n8n via its MCP tools; the SDK
+source for each lives in [`n8n/workflows/`](../n8n/workflows/) (see that
+folder's README for details, setup steps, and workflow URLs). The four
+employee-facing ones (New Quotation, Update Material Rate, Update Profit
+Margin, Search Job History) share one shape: an AI Agent with short-term
+memory talks to the employee and calls HTTP Request Tool nodes that hit the
+FastAPI endpoints above -- **the agent never calculates anything**; it only
+collects the required fields through conversation and lets the backend do
+the arithmetic, matching the spec's "AI must never guess dimensions" / "do
+NOT use AI for calculations" requirements. Monthly Admin Report is plain
+scheduled automation with no AI involved.
+
+Every conversational workflow uses n8n's built-in Chat Trigger rather than
+WhatsApp, since Phase 5 (WhatsApp integration) hasn't happened yet -- each
+workflow has an in-canvas sticky note marking the exact handoff points
+(swap the trigger, point `X-Employee-Phone` at the real sender). Generate
+PDF's second tool call depends on a Phase 7 endpoint that doesn't exist
+yet and is expected to 404 until then; Monthly Admin Report fetches and
+formats the report but doesn't send it anywhere yet, since no admin
+notification channel beyond WhatsApp was specified and WhatsApp send isn't
+wired until Phase 5. Both are documented, expected gaps, not bugs.
+
 ## Phase roadmap
 
 - [x] **Phase 1 — Project structure**: this scaffold. Clean-architecture
@@ -113,8 +137,9 @@ only a charge to the customer.
 - [x] **Phase 3 — FastAPI APIs**: routers/schemas/services for users,
       materials, laser cutting rates, quotations, and admin reports, with
       API-key + employee-phone auth and the employee/admin role split.
-- [ ] **Phase 4 — n8n workflows**: New Quotation, Update Material Rate, Update
-      Profit Margin, Search Job History, Generate PDF, Monthly Admin Report.
+- [x] **Phase 4 — n8n workflows**: New Quotation, Update Material Rate, Update
+      Profit Margin, Search Job History, Generate PDF, Monthly Admin Report --
+      all built and created in n8n; see `n8n/workflows/`.
 - [ ] **Phase 5 — WhatsApp integration**: n8n <-> WhatsApp Cloud API wiring
       for inbound/outbound messages and file uploads.
 - [ ] **Phase 6 — AI vision integration**: vision model estimates metal area

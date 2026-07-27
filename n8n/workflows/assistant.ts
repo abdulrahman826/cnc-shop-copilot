@@ -39,6 +39,20 @@
  * Known phase-ordering gap: Generate Quotation PDF calls
  * POST /api/v1/quotations/{quotation_number}/pdf, which doesn't exist
  * until Phase 7 -- expected to 404 until then.
+ *
+ * Fixes applied after live WhatsApp testing:
+ * - Meta sends delivery-status webhooks (sent/delivered/read) to the same
+ *   URL as incoming messages, but they have no `messages[0]`. Added a
+ *   Filter node ("Is Incoming Message?") right after the trigger so only
+ *   payloads with an actual incoming message reach the agent.
+ * - Gemini model name corrected to `models/gemini-3.1-flash-lite` (the
+ *   unsuffixed `models/gemini-3.1-flash` 404s against Google's API).
+ * - Supabase Storage's REST API requires both an `Authorization: Bearer`
+ *   header (from the httpBearerAuth credential) and a separate `apikey`
+ *   header carrying the same secret -- added the latter as a manual
+ *   header parameter on Upload to Supabase Storage (left blank below;
+ *   fill in with your Supabase secret key directly in n8n, never commit
+ *   the real value here).
  */
 
 import { workflow, node, trigger, sticky, newCredential, ifElse, languageModel, memory, tool, fromAi, expr } from '@n8n/workflow-sdk';
@@ -52,6 +66,23 @@ const whatsAppTrigger = trigger({
     credentials: { whatsAppTriggerApi: newCredential('WhatsApp OAuth account') }
   },
   output: [{ messages: [{ from: '911234567890', type: 'text', text: { body: 'New quotation for Sharma Industries' } }] }]
+});
+
+const isIncomingMessage = node({
+  type: 'n8n-nodes-base.filter',
+  version: 2.3,
+  config: {
+    name: 'Is Incoming Message?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        combinator: 'and',
+        conditions: [
+          { leftValue: expr("{{ $json.messages?.[0]?.from ?? '' }}"), operator: { type: 'string', operation: 'notEmpty' }, rightValue: '' }
+        ]
+      }
+    }
+  }
 });
 
 const hasMedia = ifElse({
@@ -139,6 +170,12 @@ const uploadToSupabaseStorage = node({
       ),
       authentication: 'genericCredentialType',
       genericAuthType: 'httpBearerAuth',
+      // Supabase Storage requires this in addition to the Authorization: Bearer
+      // header the httpBearerAuth credential adds -- fill in with the same
+      // Supabase secret key directly in n8n, never commit the real value here.
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'apikey', value: '' }] },
       sendBody: true,
       contentType: 'binaryData',
       inputDataFieldName: 'data'
@@ -188,7 +225,7 @@ const geminiModel = languageModel({
   version: 1.1,
   config: {
     name: 'Gemini Model',
-    parameters: { modelName: 'models/gemini-3.1-flash' },
+    parameters: { modelName: 'models/gemini-3.1-flash-lite' },
     credentials: { googlePalmApi: newCredential('Google Gemini(PaLM) Api account') }
   }
 });
@@ -432,12 +469,13 @@ const architectureNote = sticky(
     '- Credentials: "WhatsApp OAuth account" (trigger), "WhatsApp account" (send/media), "Supabase Storage", ' +
     '"Google Gemini(PaLM) Api account", "Header Auth account" -- all already created; this workflow reuses them.\n' +
     '- Generate Quotation PDF depends on a Phase 7 backend endpoint that does not exist yet -- expected to 404 until then.',
-  [whatsAppTrigger, hasMedia, cncAssistant, sendReply],
+  [whatsAppTrigger, isIncomingMessage, hasMedia, cncAssistant, sendReply],
   { color: 5 }
 );
 
 export default workflow('cnc-shop-copilot-assistant', 'CNC Shop Copilot - Assistant')
   .add(whatsAppTrigger)
+  .to(isIncomingMessage)
   .to(
     hasMedia
       .onTrue(extractMediaId.to(getMediaUrl.to(downloadMedia.to(uploadToSupabaseStorage.to(buildAgentInputWithFile.to(cncAssistant))))))

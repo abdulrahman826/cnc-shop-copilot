@@ -34,13 +34,15 @@ outbound send), so it doesn't compete for the webhook.
 
 ## Architecture
 
-**`assistant.ts`**: a WhatsApp Trigger feeds an IF node ("Has Media?")
-that branches on whether the incoming message carries an image or
-document. If it does, the workflow downloads it via WhatsApp's Media API
-and re-uploads it to Supabase Storage, then builds the agent's input
-with the resulting public URL injected as a system note (the employee
-never has to type a URL). Otherwise the agent input is built directly
-from the message text. Both paths converge on one AI Agent (Google
+**`assistant.ts`**: a WhatsApp Trigger feeds a Filter node ("Is Incoming
+Message?") that drops anything that isn't an actual inbound message (see
+the WhatsApp quirk below), then an IF node ("Has Media?") that branches
+on whether the incoming message carries an image or document. If it
+does, the workflow downloads it via WhatsApp's Media API and re-uploads
+it to Supabase Storage, then builds the agent's input with the resulting
+public URL injected as a system note (the employee never has to type a
+URL). Otherwise the agent input is built directly from the message text.
+Both paths converge on one AI Agent (Google
 Gemini, with short-term memory keyed by the sender's WhatsApp number)
 that talks to the employee and calls whichever of its six HTTP Request
 Tool nodes matches the request, then "Send WhatsApp Reply" delivers the
@@ -106,23 +108,53 @@ file URL as a plain string in `uploaded_file_url`.
   attached to `assistant.ts`'s WhatsApp Trigger.
 - **Credential "Google Gemini(PaLM) Api account"** (`googlePalmApi`):
   attached to `assistant.ts`'s Gemini Model node (`lmChatGoogleGemini`,
-  model `models/gemini-3.1-flash`).
+  model `models/gemini-3.1-flash-lite`).
 - **Credential "Supabase Storage"** (httpBearerAuth): attached to
   `assistant.ts`'s Upload to Supabase Storage node. Bucket `design-uploads`
   created and public.
 - **`assistant.ts` is published/active** -- `5iPjx5evjjn9bi7J`, confirmed
   holding the single WhatsApp webhook now that the five old per-intent
   workflows are archived.
+- **`assistant.ts` verified end-to-end over real WhatsApp**, including:
+  a text-only conversation (agent asked for missing quotation fields
+  correctly), an image attachment (downloaded from WhatsApp, uploaded to
+  Supabase Storage, URL injected as a system note, quotation created with
+  the correct deterministic weight/cost from FastAPI), and a second
+  employee's phone number (multi-user conversation memory isolation
+  confirmed, e.g. quotations `Q-2026-0001` and `Q-2026-0003` created
+  correctly by two different employees).
 - **Known WhatsApp quirk hit in testing**: a business-initiated message
   (like Monthly Admin Report's proactive send) only delivers if the
   recipient has messaged the business number within the last 24 hours --
   otherwise Meta accepts the API call (200 OK) but silently drops
   delivery. Not an issue for `assistant.ts`, since its replies are always
   triggered by an inbound message from the employee.
+- **Another WhatsApp quirk hit in testing**: Meta sends delivery-status
+  webhooks (`sent`/`delivered`/`read`) to the same trigger URL as actual
+  incoming messages, but they carry no `messages[0]`. These were
+  crashing Conversation Memory's session-key expression on every reply
+  sent. Fixed by adding the "Is Incoming Message?" Filter node right
+  after the WhatsApp Trigger.
+- **Gemini model name**: `models/gemini-3.1-flash` 404s against Google's
+  API (not a valid model id) -- corrected to `models/gemini-3.1-flash-lite`.
+- **Supabase Storage upload needs an extra header**: its REST API
+  requires both the `Authorization: Bearer` header (from the
+  httpBearerAuth credential) and a separate `apikey` header carrying the
+  same secret, or it returns a 400/Unauthorized. Added as a manual header
+  parameter on Upload to Supabase Storage -- the value must be pasted in
+  directly in n8n (never committed to this repo).
+- **Test data seeded for live testing**: a `Mild Steel` material
+  (density 7.85, purchase 55, selling 75, margin 20%) and a `per_kg`
+  laser cutting rate (10/kg) were created via the API so quotations have
+  something to resolve against. Two test employee users also exist
+  beyond the admin: id 2 (deactivated, wrong test number) and id 3
+  (active, used for the second-employee test above).
 
 ## Setup still required
 
-- **Live WhatsApp test of `assistant.ts`**: send a real message to the
-  test number and confirm the agent picks the right capability, collects
-  fields correctly, and replies -- not yet done end-to-end since the
-  workflow was only just consolidated and published.
+- Nothing blocking -- the core conversational flow (new quotation, with
+  and without a design file attachment, across multiple employees) is
+  confirmed working end-to-end over real WhatsApp. Remaining gaps are
+  the known Phase 7 (PDF) dependency above, and testing the other three
+  capabilities (rate/margin update, job history search, PDF once it
+  exists) as thoroughly as new-quotation has been.

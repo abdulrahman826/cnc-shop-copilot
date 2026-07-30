@@ -80,14 +80,19 @@ already uses):
   a `trailingTokens` helper for `PRICE`'s two inline tokens); Route by
   Command grew from 8 to 10 cases (`price`, `charged` added);
   `Update Material Rate By Name` now writes `purchase_rate` instead of
-  `selling_rate`. **This has not yet been pushed to the live n8n
-  workflow** (`tByLqeM4r0toaea9`) -- only the `.ts` source has changed so
-  far.
-- **Status**: code-complete and unit-tested (58 backend tests, one
-  pre-existing unrelated flaky test -- see "Known issues"); migration
-  verified offline only; **not yet deployed to Render, not yet run
-  against the live Supabase database, and not yet pushed to or
-  live-tested in the n8n workflow**.
+  `selling_rate`. **Pushed live** to `tByLqeM4r0toaea9` via
+  `update_workflow` (atomic node/connection/parameter operations, since
+  the live workflow holds the WhatsApp webhook and can't be replaced
+  wholesale) + `publish_workflow`; the two new HTTP nodes needed a
+  follow-up `setNodeCredential` call since `addNode`'s inline
+  `credentials` field was silently skipped during auto-assignment.
+- **Status**: code-complete, unit-tested (58 backend tests, one
+  pre-existing unrelated flaky test -- see "Known issues"), **deployed to
+  Render, migration run against live Supabase, and the updated
+  `assistant.ts` is live and published in n8n**. Verified live via direct
+  API calls (`NEW QUOTATION` -> `PRICE` -> `CHARGED`, plus `CHARGED`
+  correctly rejected before `PRICE`) -- **not yet tried over real
+  WhatsApp**.
 
 ## Formula-only redesign (earlier major change, committed as `6a1ddc0`)
 
@@ -132,16 +137,12 @@ created since (`flat_v2`, `Q{seq:04d}` numbering) side by side.
 
 ## What hasn't been verified yet
 
-- **The dimension-based redesign has not been deployed or live-tested at
-  all yet** -- the backend changes aren't on Render, the new migration
-  hasn't touched the live database, and the live n8n workflow
-  (`tByLqeM4r0toaea9`) still runs the previous (Net-Weight-plus-margin)
-  `assistant.ts`. Nothing in the new `NEW QUOTATION` field set, `PRICE`,
-  or `CHARGED`-after-`PRICE` has been tried against the real Meta
-  WhatsApp test number yet.
-- **The updated `assistant.ts` has not been pushed to n8n** -- needs
-  `validate_workflow` then `update_workflow`/`create_workflow_from_code`
-  against the live workflow.
+- **Nothing in the dimension-based redesign has been tried over real
+  WhatsApp yet** -- deployment (Render + migration + n8n) is done and
+  the flow has been verified via direct API calls, but no actual
+  WhatsApp message has exercised `NEW QUOTATION`'s new field set,
+  `PRICE`, `CHARGED`, or the reworked `EDIT`/`UPDATE RATE` against the
+  real Meta test number.
 
 ## Known issues
 
@@ -187,11 +188,9 @@ created since (`flat_v2`, `Q{seq:04d}` numbering) side by side.
 13. `6a1ddc0` Formula-only redesign: `pricing_model` discriminator, interim pricing formula, Excel export, PDF generation, extended history/settings/dashboard endpoints, and a rebuilt AI-free `assistant.ts` (workflow `tByLqeM4r0toaea9`) -- deployed and live-tested after this commit (not separately captured in git history)
 14. *(uncommitted as of this writing)* Dimension-based weight estimation redesign: replaces the interim formula with automatic Length/Width/Thickness-derived weight and cost, adds the two-step `PRICE` command, reworks Excel export's header/column-scan, and updates `assistant.ts` accordingly
 
-**Reading of current focus**: the dimension-based redesign is
-code-complete and unit-tested on top of an already-deployed,
-already-live-tested formula-only baseline, but **this newest layer has
-not been deployed or live-tested yet** -- the backend changes aren't on
-Render, the new migration hasn't touched the live database, and the live
-n8n workflow hasn't been updated. See [`TODO.md`](TODO.md) for the
-concrete setup/verification steps needed before this can be considered
-done.
+**Reading of current focus**: the dimension-based redesign is fully
+deployed -- backend on Render, migration applied to live Supabase, and
+`assistant.ts` published live in n8n -- and verified correct via direct
+API calls end-to-end (`NEW QUOTATION` -> `PRICE` -> `CHARGED`, plus the
+before-pricing `CHARGED` rejection). The only remaining gap is a live
+WhatsApp test. See [`TODO.md`](TODO.md) for the concrete checklist.

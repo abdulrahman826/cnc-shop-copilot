@@ -4,22 +4,30 @@ Derived from [`PROJECT_STATE.md`](PROJECT_STATE.md)'s "what hasn't been
 verified yet" and "known issues" sections. Roughly in priority order --
 reprioritize as needed.
 
-## 1. Deploy and configure the dimension-based redesign (blocking everything else)
-- [ ] Deploy the updated backend code to Render (dimension-based fields,
+## 1. Deploy and configure the dimension-based redesign -- DONE
+- [x] Deploy the updated backend code to Render (dimension-based fields,
       `PATCH .../price` and `PATCH .../charged` routes).
-- [ ] Run the new Alembic migration
+- [x] Run the new Alembic migration
       (`7a4d9e2f6c31_add_dimension_based_weight_fields`) against the live
       Supabase database -- purely additive, no changes to `materials`.
-- [ ] Push the updated `assistant.ts` to the live n8n workflow
-      (`tByLqeM4r0toaea9`): `validate_workflow` first (keep header
-      comments short -- a past parser bug was tied to a long top-of-file
-      comment block), then `update_workflow`/`create_workflow_from_code`.
-- [ ] The Supabase `quotations` bucket, its `apikey` header, and Render's
-      `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY`/`SUPABASE_QUOTATIONS_BUCKET`
-      env vars were already set up for the prior formula-only redesign
-      and need no changes here.
+      Verified: 5 pre-existing rows intact, all new columns `NULL`.
+- [x] Push the updated `assistant.ts` to the live n8n workflow
+      (`tByLqeM4r0toaea9`) via `update_workflow` (atomic ops, since the
+      live workflow holds the WhatsApp webhook) + `publish_workflow`.
+      The two new HTTP nodes (Set Selling Price, Record Actual Amount)
+      needed a follow-up `setNodeCredential` call -- `addNode`'s inline
+      `credentials` field was silently skipped during auto-assignment.
+- [x] Verified live via direct API calls: `NEW QUOTATION` (unpriced,
+      weight/cost breakdown matches hand calculation) -> `PRICE`
+      (`final_total`/`profit_amount` correct, PDF generated in Supabase
+      Storage) -> `CHARGED` (`amount_difference` correct); `CHARGED`
+      before `PRICE` correctly rejected with 422.
+- The Supabase `quotations` bucket, its `apikey` header, and Render's
+  `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY`/`SUPABASE_QUOTATIONS_BUCKET`
+  env vars were already set up for the prior formula-only redesign and
+  needed no changes here.
 
-## 2. Live-test the dimension-based WhatsApp flow (nothing tested yet for this layer)
+## 2. Live-test the dimension-based WhatsApp flow (deployed and API-verified; not yet tried over real WhatsApp)
 - [ ] `NEW QUOTATION` with Length/Width/Thickness/Quantity/Waste% --
       confirm the reply's Area/Volume/Weight-before-waste/Waste-weight/
       Final-estimated-weight/Original-sheet-cost/Break-even-cost-per-kg

@@ -1,13 +1,17 @@
 # CNC Shop Copilot
 
 Internal WhatsApp assistant for a CNC laser cutting shop. Employees send a
-fixed-format WhatsApp message per action (new quotation, attach a design
-file, update a rate, search history, get a PDF, edit, duplicate) and get a
-formula-based quotation (weight, material cost, laser cutting charges,
-profit) in seconds, with full quotation history, a persistent Excel export,
-and admin analytics. **There is no AI/LLM anywhere in this system** --
-every message is parsed deterministically and every calculation is plain
-Python.
+fixed-format WhatsApp message per action (new quotation, price it, attach a
+design file, update a rate, search history, get a PDF, edit, record what
+was actually charged, duplicate) and get an automatically-calculated
+quotation in seconds -- weight is derived from typed dimensions (Length,
+Width, Thickness) and the material's density, never guessed or typed
+directly -- with full quotation history, a persistent Excel export, and
+admin analytics. **There is no AI/LLM anywhere in this system** -- every
+message is parsed deterministically and every calculation is plain Python.
+The one number that's always a human decision, the selling price per kg,
+stays a manual entry via a follow-up `PRICE` command -- never an
+auto-computed margin.
 
 ```
 WhatsApp -> n8n -> FastAPI -> PostgreSQL (Supabase)

@@ -4,41 +4,55 @@ Derived from [`PROJECT_STATE.md`](PROJECT_STATE.md)'s "what hasn't been
 verified yet" and "known issues" sections. Roughly in priority order --
 reprioritize as needed.
 
-## 1. Deploy and configure (blocking everything else)
-- [ ] Deploy the updated backend code to Render.
-- [ ] Create the new Supabase Storage bucket `quotations` (public).
-- [ ] Add `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
-      `SUPABASE_QUOTATIONS_BUCKET` to Render's environment variables (the
-      same Supabase secret key already used in n8n's "Supabase Storage"
-      credential can be reused -- no new secret needed).
+## 1. Deploy and configure the dimension-based redesign (blocking everything else)
+- [ ] Deploy the updated backend code to Render (dimension-based fields,
+      `PATCH .../price` and `PATCH .../charged` routes).
 - [ ] Run the new Alembic migration
-      (`2c7bf120c97f_add_flat_pricing_v2_fields`) against the live
-      Supabase database -- confirm the 3 existing rows land as
-      `pricing_model='legacy_v1'` with all new columns `NULL`.
-- [ ] Fill in the blank `apikey` header value on `assistant.ts`'s "Upload
-      to Supabase Storage" node inside n8n (paste the Supabase secret key).
+      (`7a4d9e2f6c31_add_dimension_based_weight_fields`) against the live
+      Supabase database -- purely additive, no changes to `materials`.
+- [ ] Push the updated `assistant.ts` to the live n8n workflow
+      (`tByLqeM4r0toaea9`): `validate_workflow` first (keep header
+      comments short -- a past parser bug was tied to a long top-of-file
+      comment block), then `update_workflow`/`create_workflow_from_code`.
+- [ ] The Supabase `quotations` bucket, its `apikey` header, and Render's
+      `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY`/`SUPABASE_QUOTATIONS_BUCKET`
+      env vars were already set up for the prior formula-only redesign
+      and need no changes here.
 
-## 2. Live-test the redesigned WhatsApp flow (nothing tested yet)
-- [ ] `NEW QUOTATION` (plain text) -- confirm calculation matches the
-      formula and a `Q0001`-style number is returned.
-- [ ] A deliberately incomplete `NEW QUOTATION` -- confirm a clean,
-      specific error reply, not a stack trace.
+## 2. Live-test the dimension-based WhatsApp flow (nothing tested yet for this layer)
+- [ ] `NEW QUOTATION` with Length/Width/Thickness/Quantity/Waste% --
+      confirm the reply's Area/Volume/Weight-before-waste/Waste-weight/
+      Final-estimated-weight/Original-sheet-cost/Break-even-cost-per-kg
+      match hand calculation, and the quotation is created unpriced (no
+      grand total, no PDF yet).
+- [ ] A deliberately incomplete/malformed `NEW QUOTATION` (missing
+      field, bad length unit) -- confirm a clean, specific error reply.
+- [ ] `PRICE <number> <selling_price_per_kg>` -- confirm Final Quotation
+      Amount/Profit compute correctly and a PDF is generated for the
+      first time.
+- [ ] `CHARGED <number>` sent **before** `PRICE` -- confirm a clean 422
+      rejection, not a crash; then `CHARGED <number>` (both with and
+      without an inline amount) **after** `PRICE`.
 - [ ] `ATTACH <number>` with an image, confirm it lands at
-      `Quotations/Q000X/image.jpg` in the new bucket and the quotation's
-      `image_url` updates.
-- [ ] `UPDATE RATE` for an existing material.
+      `Quotations/Q000X/image.jpg` and the quotation's `image_url`
+      updates.
+- [ ] `UPDATE RATE` for an existing material -- confirm it updates
+      `purchase_rate` (not `selling_rate`).
 - [ ] `SEARCH` matching both a new `Q000X` row and a legacy `Q-2026-####`
       row.
-- [ ] `GET PDF` for both a new and a legacy quotation (confirm the
-      layout branches correctly).
-- [ ] `EDIT` -- confirm `final_total`, the PDF at the same URL, and the
-      Excel workbook row all update rather than duplicate.
-- [ ] `DUPLICATE`.
+- [ ] `GET PDF` for both a new (priced) and a legacy quotation (confirm
+      the layout branches correctly).
+- [ ] `EDIT` before pricing (confirm weight/cost recompute, still
+      unpriced) and after pricing (confirm the final amount recomputes
+      too) -- and confirm the Excel workbook row updates in place rather
+      than duplicating (this was a real bug class: Quotation Number
+      moved from column 1 to column 2 in the new 26-column header).
+- [ ] `DUPLICATE` of both an unpriced and a priced quotation.
 - [ ] `DASHBOARD` from the admin number and from a non-admin number
       (confirm a clean rejection, not a crash).
 - [ ] Confirm `monthly-admin-report.ts`'s existing schedule still runs
-      correctly (its service-layer dependency, `admin_report_service.py`,
-      was refactored as part of this redesign).
+      correctly (unaffected by this redesign, but shares
+      `admin_report_service.py`).
 
 ## 3. Doc / housekeeping cleanup
 - [ ] Confirm in n8n Cloud whether "Header Auth account"
@@ -50,6 +64,21 @@ reprioritize as needed.
 - [ ] `backend/app/config/settings.py`'s `secret_key` is declared but
       unused -- either wire it up for something or remove it if confirmed
       dead.
+- [ ] Fix the pre-existing UTC/local date mismatch in
+      `QuotationRepository.count_for_date()` (used by the dashboard's
+      `today_quotations`) -- compares a UTC-stored `created_at` against
+      `date.today()` (local time), so it can misfire near
+      midnight/timezone boundaries. Unrelated to either pricing redesign;
+      already flagged as a separate follow-up task.
+- [ ] Revisit the WhatsApp command/reply language simplification the user
+      asked for earlier (shorter field labels, plainer bot replies) --
+      discussed but never finalized, since both pricing redesigns took
+      priority. Should wait until the dimension-based formula is
+      confirmed stable in production.
+- [ ] Set up the WhatsApp permanent System User token (the user
+      explicitly asked for this once the formula work settled) -- still
+      open; the assistant currently runs on a temporary ~24h token that
+      needs manual refreshing.
 
 ## 4. Phase 8 -- Testing & CI
 - [ ] Add a CI pipeline (none exists yet -- no `.github/workflows/` or

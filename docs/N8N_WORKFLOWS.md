@@ -23,7 +23,7 @@ versions are archived in n8n, not deleted.
 
 - **File**: [`n8n/workflows/assistant.ts`](../n8n/workflows/assistant.ts)
 - **n8n workflow**: `tByLqeM4r0toaea9`, published/active, holds the single WhatsApp webhook.
-- **Purpose**: one deterministic command router covering all employee-facing capabilities -- new quotation, file attachment, material rate/margin updates, job history search, quotation PDF/DXF/image retrieval, edit, duplicate, and an admin dashboard. **No AI/LLM of any kind is involved** -- every message is parsed with plain string/regex logic.
+- **Purpose**: one deterministic command router covering all employee-facing capabilities -- new quotation (dimension-based, unpriced), file attachment, material rate/margin updates, job history search, quotation PDF/DXF/image retrieval, edit, the two-step price/charged flow, duplicate, and an admin dashboard. **No AI/LLM of any kind is involved** -- every message is parsed with plain string/regex logic.
 
 ### Trigger
 **WhatsApp Trigger** (`whatsAppTrigger`) — fires on any inbound WhatsApp message or status callback to the Meta App's phone number. Credential: `whatsAppTriggerApi` ("WhatsApp OAuth account").
@@ -41,7 +41,7 @@ WhatsApp Trigger
          map; returns { command, args, parseError }
     -> Has Parse Error?  (IF)
          TRUE  -> Format Error Reply -> Send WhatsApp Reply
-         FALSE -> Route by Command  (Switch, 8 cases + fallback)
+         FALSE -> Route by Command  (Switch, 10 cases + fallback)
                     new_quotation        -> Create Quotation
                     attach               -> Extract Media ID -> Get Media URL
                                             -> Download Media -> Upload to
@@ -53,6 +53,8 @@ WhatsApp Trigger
                                             Generation? -> [Generate
                                             Quotation PDF if missing]
                     edit                 -> Edit Quotation
+                    price                -> Set Selling Price
+                    charged              -> Record Actual Amount
                     duplicate            -> Duplicate Quotation
                     dashboard            -> Get Dashboard
                     (fallback)           -> Format Unknown Reply
@@ -69,12 +71,12 @@ WhatsApp Trigger
 | Is Incoming Message? | `filter` | Drops non-message webhook payloads (delivery/read receipts). |
 | Parse Command | `code` | Deterministically extracts `{command, args, parseError}` -- see "Command parsing" below. |
 | Has Parse Error? | `if` | Routes a bad/incomplete message straight to a plain-text error reply. |
-| Route by Command | `switch` (rules, 8 cases + `extra` fallback) | Sends the parsed command to exactly one backend call. |
+| Route by Command | `switch` (rules, 10 cases + `extra` fallback) | Sends the parsed command to exactly one backend call. |
 | Extract Media ID | `set` | Pulls the WhatsApp media ID + target filename (`image.jpg`/`design.dxf`) for the `ATTACH` branch. |
 | Get Media URL | `whatsApp` (media, mediaUrlGet) | Resolves a temporary download URL for the media ID. |
 | Download Media | `httpRequest` | Downloads the file binary from WhatsApp. |
 | Upload to Supabase Storage | `httpRequest` | Uploads the binary to `Quotations/{quotation_number}/...` in the `quotations` bucket. |
-| Create/Edit/Duplicate Quotation, Attach Files, Update Material Rate By Name, Search Quotations, Get Quotation, Generate Quotation PDF, Get Dashboard | `httpRequest` | One plain HTTP call per command -- see "Backend calls" below. |
+| Create/Edit/Duplicate Quotation, Attach Files, Update Material Rate By Name, Search Quotations, Get Quotation, Generate Quotation PDF, Set Selling Price, Record Actual Amount, Get Dashboard | `httpRequest` | One plain HTTP call per command -- see "Backend calls" below. |
 | Aggregate Search Results | `aggregate` | Collapses Search Quotations' array response into one `{results: [...]}` item so one WhatsApp message covers all matches. |
 | Needs PDF Generation? | `if` | For `GET PDF`, only calls Generate Quotation PDF if `pdf_url` is still empty (reuses a cached PDF otherwise). |
 | Format Error Reply / Format Unknown Reply | `set` | Plain-text replies for parse errors / unrecognized commands. |
@@ -86,14 +88,20 @@ WhatsApp Trigger
 "Parse Command" implements the exact syntax documented in
 [`architecture.md`](architecture.md#whatsapp-command-syntax): the first
 line matches one of `NEW QUOTATION` / `ATTACH` / `UPDATE RATE` / `SEARCH`
-/ `GET PDF` / `GET DXF` / `GET IMAGE` / `EDIT` / `DUPLICATE` / `DASHBOARD`
-(case-insensitive prefix match); remaining lines are split on the first
-`:` into a label/value map, with an alias list per field (e.g. `waste%`,
-`waste %`, and `waste` all resolve to the same field) so minor phrasing
-differences don't break parsing. Required-field validation happens here
-too -- a missing/invalid field produces a specific, human-readable
-`parseError` string (never a stack trace), routed straight to a WhatsApp
-reply via "Has Parse Error?" before anything reaches the Switch.
+/ `GET PDF` / `GET DXF` / `GET IMAGE` / `EDIT` / `PRICE` / `CHARGED` /
+`DUPLICATE` / `DASHBOARD` (case-insensitive prefix match); remaining lines
+are split on the first `:` into a label/value map, with an alias list per
+field (e.g. `waste%`, `waste %`, and `waste` all resolve to the same
+field) so minor phrasing differences don't break parsing. `PRICE <number>
+<price>` and `CHARGED <number> [amount]` pull two inline tokens off the
+first line via a `trailingTokens` helper (`trailingToken` only returns
+one). `Length`/`Width` accept a bare number (defaults to feet) or a
+number followed by `ft`/`feet`/`'`/`in`/`inch`/`inches`/`"`, parsed by
+`parseLengthField` into `{value, unit}`. Required-field validation
+happens here too -- a missing/invalid field produces a specific,
+human-readable `parseError` string (never a stack trace), routed
+straight to a WhatsApp reply via "Has Parse Error?" before anything
+reaches the Switch.
 
 ### Backend calls
 
@@ -110,6 +118,8 @@ credential `httpHeaderAuth` "Header Auth account", header `X-Employee-Phone`
 | Get Quotation | `GET /api/v1/quotations/{number}` | `get_quotation_field` |
 | Generate Quotation PDF | `POST /api/v1/quotations/{number}/pdf` | `get_quotation_field` (only if `pdf_url` missing) |
 | Edit Quotation | `PATCH /api/v1/quotations/{number}` | `edit` |
+| Set Selling Price | `PATCH /api/v1/quotations/{number}/price` | `price` |
+| Record Actual Amount | `PATCH /api/v1/quotations/{number}/charged` | `charged` |
 | Duplicate Quotation | `POST /api/v1/quotations/{number}/duplicate` | `duplicate` |
 | Get Dashboard | `GET /api/v1/admin/reports/dashboard` | `dashboard` |
 
@@ -120,7 +130,7 @@ credential `httpHeaderAuth` "Header Auth account", header `X-Employee-Phone`
 | WhatsApp OAuth account | `whatsAppTriggerApi` | WhatsApp Trigger |
 | WhatsApp account | `whatsAppApi` | Get Media URL, Download Media, Send WhatsApp Reply |
 | Supabase Storage | `httpBearerAuth` | Upload to Supabase Storage (plus a manually-added `apikey` header, left blank in source, filled in only inside n8n -- Supabase Storage's REST API needs both) |
-| Header Auth account | `httpHeaderAuth` | All 9 backend `httpRequest` nodes |
+| Header Auth account | `httpHeaderAuth` | All 11 backend `httpRequest` nodes |
 
 No Gemini/LLM credential exists anywhere in this workflow anymore.
 
@@ -136,21 +146,18 @@ straight to Supabase Storage's `quotations` bucket and only ever hands
 FastAPI the resulting URL string via `PATCH .../files`.
 
 ### Known gaps / setup still required
-- **Supabase `quotations` bucket doesn't exist yet** -- must be created
-  (public) before `ATTACH` or PDF generation will work.
-- **Backend env vars for Supabase Storage** (`SUPABASE_URL`,
-  `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_QUOTATIONS_BUCKET`) haven't been
-  added to Render yet -- without them, Excel export and PDF generation
-  fail (harmlessly, best-effort) every time.
-- **Supabase `apikey` header** on "Upload to Supabase Storage" is a blank
-  placeholder in source -- must be filled in manually inside n8n.
-- **The redesigned workflow has not yet been live-tested over real
-  WhatsApp** -- the previous AI-Agent version was verified end-to-end
-  (new quotation, image attachment, multi-employee isolation), but this
-  is a structurally different workflow and needs the same pass: each
-  command, a deliberately malformed message (confirm a clean error
-  reply), `ATTACH`, `EDIT`, `DUPLICATE`, and `DASHBOARD` from both an
-  admin and non-admin number.
+- **This dimension-based rebuild has not been deployed or live-tested
+  yet** -- the previous command-based flow (typed Net Weight + Waste%)
+  was live-tested end-to-end (`NEW QUOTATION` confirmed delivered over
+  real WhatsApp); this rebuild changes `NEW QUOTATION`'s fields, adds the
+  `PRICE`/`CHARGED` commands, and needs its own full pass: each command,
+  a deliberately malformed message (confirm a clean error reply),
+  `PRICE` before/after `NEW QUOTATION`, `CHARGED` before/after `PRICE`,
+  `ATTACH`, `EDIT`, `DUPLICATE`, and `DASHBOARD` from both an admin and
+  non-admin number.
+- The backend must be redeployed to Render and the new Alembic migration
+  (`7a4d9e2f6c31_add_dimension_based_weight_fields`) run against the live
+  Supabase database before any of the above can be tried.
 
 ---
 

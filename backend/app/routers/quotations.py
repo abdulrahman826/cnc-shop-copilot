@@ -13,10 +13,12 @@ from sqlalchemy.orm import Session
 from app.db.models.user import User
 from app.dependencies import get_current_user, get_db
 from app.schemas.quotation import (
+    QuotationChargedUpdate,
     QuotationCreateFlat,
     QuotationFileAttach,
     QuotationRead,
     QuotationSearchParams,
+    QuotationSetPrice,
     QuotationUpdate,
 )
 from app.services.quotation_service import QuotationService
@@ -69,6 +71,25 @@ def edit_quotation(
     actor: User = Depends(get_current_user),
 ) -> QuotationRead:
     return QuotationService(db).update_quotation(quotation_number, payload, actor)
+
+
+@router.patch("/{quotation_number}/price", response_model=QuotationRead)
+def set_quotation_price(
+    quotation_number: str,
+    payload: QuotationSetPrice,
+    db: Session = Depends(get_db),
+    actor: User = Depends(get_current_user),
+) -> QuotationRead:
+    return QuotationService(db).set_selling_price(quotation_number, payload, actor)
+
+
+@router.patch("/{quotation_number}/charged", response_model=QuotationRead)
+def record_quotation_charged_amount(
+    quotation_number: str,
+    payload: QuotationChargedUpdate,
+    db: Session = Depends(get_db),
+) -> QuotationRead:
+    return QuotationService(db).record_actual_amount(quotation_number, payload)
 
 
 @router.patch("/{quotation_number}/files", response_model=QuotationRead)

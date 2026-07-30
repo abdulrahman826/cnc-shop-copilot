@@ -55,6 +55,12 @@ def _thumbnail(image_url: str) -> Image | None:
         return None
 
 
+def _length(value: Decimal | float | None, unit: str | None) -> str:
+    if value is None:
+        return "-"
+    return f"{value} {unit}" if unit else str(value)
+
+
 def _build_flat_v2_story(quotation: Quotation, styles) -> list:
     story = [
         Paragraph(_COMPANY_NAME, styles["Title"]),
@@ -66,20 +72,26 @@ def _build_flat_v2_story(quotation: Quotation, styles) -> list:
                 ["Customer", quotation.customer_name],
                 ["Phone", quotation.customer_phone or "-"],
                 ["Material", quotation.material.name if quotation.material else "-"],
+                ["Length", _length(quotation.length_value, quotation.length_unit)],
+                ["Width", _length(quotation.width_value, quotation.width_unit)],
                 ["Thickness (mm)", _money(quotation.thickness)],
-                ["Net Weight (kg)", _money(quotation.net_weight)],
+                [
+                    "Material Density (g/cm3)",
+                    _money(quotation.material.density) if quotation.material else "-",
+                ],
+                ["Calculated Area (m2)", _money(quotation.area_m2)],
+                ["Calculated Volume (m3)", _money(quotation.volume_m3)],
+                ["Estimated Weight Before Waste (kg)", _money(quotation.net_weight)],
                 ["Waste %", _money(quotation.waste_percent)],
-                ["Effective Weight (kg)", _money(quotation.effective_weight)],
-                ["Material Rate (per kg)", _money(quotation.material_rate)],
-                ["Material Cost", _money(quotation.material_cost)],
-                ["Laser Charges", _money(quotation.laser_charge_total)],
-                ["Other Charges", _money(quotation.other_charges)],
-                ["Subtotal", _money(quotation.subtotal)],
-                ["Profit Margin %", _money(quotation.profit_margin)],
-                ["Profit", _money(quotation.profit_amount)],
+                ["Waste Weight (kg)", _money(quotation.waste_weight)],
+                ["Final Estimated Weight (kg)", _money(quotation.effective_weight)],
+                ["Original Sheet Cost", _money(quotation.material_cost)],
+                ["Break-even Cost Per Kg", _money(quotation.subtotal)],
+                ["Selling Price Per Kg", _money(quotation.selling_price_per_kg)],
+                ["Quantity", str(quotation.quantity) if quotation.quantity is not None else "-"],
                 ["Grand Total", _money(quotation.final_total)],
             ],
-            colWidths=[55 * mm, 100 * mm],
+            colWidths=[65 * mm, 90 * mm],
             style=_TABLE_STYLE,
         ),
         Spacer(1, 6 * mm),

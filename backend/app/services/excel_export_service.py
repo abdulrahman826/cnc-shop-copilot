@@ -4,8 +4,9 @@ One workbook, `workbook/quotations.xlsx`, stored in Supabase Storage since
 Render's backend filesystem is wiped on every redeploy/restart -- "local"
 persistence has to mean the cloud bucket, not local disk. Every quotation
 gets exactly one row: a fresh `create_quotation_v2` appends it, a later
-`EDIT` overwrites that same row in place (matched by `quotation_number` in
-column A) rather than appending a duplicate.
+`PRICE`/`EDIT`/`CHARGED` overwrites that same row in place (matched by
+`quotation_number` in column **2** -- Date & Time is column 1, see
+`_HEADER`) rather than appending a duplicate.
 
 Called best-effort from `QuotationService` -- a Supabase Storage outage
 must never block quotation creation/editing, so failures are logged and
@@ -27,51 +28,74 @@ logger = logging.getLogger(__name__)
 
 _WORKBOOK_PATH = "workbook/quotations.xlsx"
 _SHEET_NAME = "Quotations"
+# Quotation Number is column 2 (Date & Time is column 1) -- the existing-row
+# scan in append_or_update_quotation_row must match this, not column 1.
+_QUOTATION_NUMBER_COLUMN = 2
 _HEADER = [
+    "Date & Time",
     "Quotation Number",
-    "Date",
     "Customer Name",
-    "Phone",
     "Material",
+    "Length",
+    "Width",
     "Thickness (mm)",
-    "Net Weight (kg)",
-    "Waste %",
-    "Effective Weight (kg)",
-    "Material Rate",
-    "Material Cost",
-    "Laser Charges",
-    "Other Charges",
-    "Subtotal",
-    "Profit Margin %",
-    "Profit Amount",
-    "Final Total",
+    "Material Density (g/cm3)",
+    "Calculated Area (m2)",
+    "Calculated Volume (m3)",
+    "Estimated Weight Before Waste (kg)",
+    "Waste Percentage",
+    "Waste Weight (kg)",
+    "Final Estimated Weight (kg)",
+    "Original Sheet Weight (if entered)",
+    "Material Purchase Price Per Kg",
+    "Original Sheet Cost",
+    "Break-even Cost Per Kg",
+    "Selling Price Per Kg",
+    "Quantity",
+    "Final Quotation Amount",
+    "Actual Amount Charged",
+    "Difference (Profit/Discount)",
+    "Employee Name",
+    "Design Photo Path",
     "Remarks",
-    "PDF URL",
 ]
 
 
 def _row_values(quotation: Quotation) -> list[object]:
     return [
-        quotation.quotation_number,
         quotation.created_at.isoformat() if quotation.created_at else "",
+        quotation.quotation_number,
         quotation.customer_name,
-        quotation.customer_phone or "",
         quotation.material.name if quotation.material else "",
+        _length_or_blank(quotation.length_value, quotation.length_unit),
+        _length_or_blank(quotation.width_value, quotation.width_unit),
         _decimal_or_blank(quotation.thickness),
+        _decimal_or_blank(quotation.material.density) if quotation.material else "",
+        _decimal_or_blank(quotation.area_m2),
+        _decimal_or_blank(quotation.volume_m3),
         _decimal_or_blank(quotation.net_weight),
         _decimal_or_blank(quotation.waste_percent),
+        _decimal_or_blank(quotation.waste_weight),
         _decimal_or_blank(quotation.effective_weight),
+        _decimal_or_blank(quotation.original_sheet_weight_manual),
         _decimal_or_blank(quotation.material_rate),
         _decimal_or_blank(quotation.material_cost),
-        _decimal_or_blank(quotation.laser_charge_total),
-        _decimal_or_blank(quotation.other_charges),
         _decimal_or_blank(quotation.subtotal),
-        _decimal_or_blank(quotation.profit_margin),
-        _decimal_or_blank(quotation.profit_amount),
+        _decimal_or_blank(quotation.selling_price_per_kg),
+        quotation.quantity if quotation.quantity is not None else "",
         _decimal_or_blank(quotation.final_total),
+        _decimal_or_blank(quotation.actual_amount_charged),
+        _decimal_or_blank(quotation.amount_difference),
+        quotation.employee_name or "",
+        quotation.image_url or quotation.design_file_url or "",
         quotation.remarks or "",
-        quotation.pdf_url or "",
     ]
+
+
+def _length_or_blank(value: Decimal | float | None, unit: str | None) -> object:
+    if value is None:
+        return ""
+    return f"{value} {unit}" if unit else str(value)
 
 
 def _decimal_or_blank(value: Decimal | float | None) -> object:
@@ -102,7 +126,8 @@ class ExcelExportService:
 
             existing_row_index = None
             for row_index in range(2, sheet.max_row + 1):
-                if sheet.cell(row=row_index, column=1).value == quotation.quotation_number:
+                cell = sheet.cell(row=row_index, column=_QUOTATION_NUMBER_COLUMN)
+                if cell.value == quotation.quotation_number:
                     existing_row_index = row_index
                     break
 

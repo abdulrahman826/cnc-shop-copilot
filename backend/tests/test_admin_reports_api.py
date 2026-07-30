@@ -36,17 +36,31 @@ def _create_quotation(api_client: TestClient, **overrides) -> dict:
     payload = {
         "customer_name": "Acme Fabricators",
         "material_name": "Mild Steel",
+        "length_value": "5",
+        "length_unit": "feet",
+        "width_value": "4",
+        "width_unit": "feet",
         "thickness": "3",
-        "net_weight": "10",
-        "waste_percent": "0",
-        "laser_charges": "500",
+        "quantity": 2,
+        "waste_percent": "10",
     }
     payload.update(overrides)
     response = api_client.post(
         "/api/v1/quotations", json=payload, headers={"X-Employee-Phone": EMPLOYEE_PHONE}
     )
     assert response.status_code == 201, response.text
-    return response.json()
+    quotation = response.json()
+
+    # Admin reports sum final_total/profit_amount, which stay at their
+    # unpriced sentinel until PRICE is sent -- price every quotation here so
+    # revenue/profit aggregation has something meaningful to sum.
+    price_response = api_client.patch(
+        f"/api/v1/quotations/{quotation['quotation_number']}/price",
+        json={"selling_price_per_kg": "100.00"},
+        headers={"X-Employee-Phone": EMPLOYEE_PHONE},
+    )
+    assert price_response.status_code == 200, price_response.text
+    return price_response.json()
 
 
 def test_monthly_report_aggregates_revenue_profit_and_usage(

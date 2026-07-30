@@ -35,7 +35,7 @@ deterministic.
 |           message text or image/document caption                |
 |      -> Has Parse Error? (IF)                                   |
 |           true  -> Format Error Reply -> Send WhatsApp Reply     |
-|           false -> Route by Command (Switch, 8 cases)           |
+|           false -> Route by Command (Switch, 10 cases)          |
 |                      -> exactly one backend HTTP call            |
 |                      -> Format Reply (Code node, plain JS)       |
 |                      -> Send WhatsApp Reply                      |
@@ -74,25 +74,46 @@ n8n is the FastAPI backend's only client.
 
 ## Pricing formula (formula-only, no AI)
 
-Every new quotation (`pricing_model == "flat_v2"`) is priced from six
-employee-typed inputs via `app/services/quotation_calculations.py`:
+Every new quotation (`pricing_model == "flat_v2"`) derives its weight and
+cost automatically from physical dimensions the employee types -- there is
+no weight field to fill in or estimate. `app/services/quotation_calculations.py`:
 
 ```
-Effective Weight = Net Weight x (1 + Waste% / 100)
-Material Cost    = Effective Weight x Material Rate
-Subtotal         = Material Cost + Laser Charges + Other Charges
-Profit           = Subtotal x (Profit Margin / 100)
-Final Total      = Subtotal + Profit
+length_m / width_m          = Length/Width converted to metres (feet x 0.3048, inches x 0.0254)
+Calculated Area (m2)        = length_m x width_m
+Calculated Volume (m3)      = Area x (Thickness_mm / 1000)
+Weight Before Waste (kg)    = Volume(m3) x Material.density(g/cm3) x 1000
+Waste Weight (kg)           = Weight Before Waste x (Waste% / 100)
+Final Estimated Weight (kg) = Weight Before Waste - Waste Weight        (per sheet)
+
+Original Sheet Cost         = Weight Before Waste x Material.purchase_rate
+Break-even Cost Per Kg      = Original Sheet Cost / Final Estimated Weight
+
+--- NEW QUOTATION creates the row here, unpriced (final_total = 0, no PDF yet) ---
+--- employee sends: PRICE <number> <selling_price_per_kg> ---
+
+Final Quotation Amount = Selling Price Per Kg x Final Estimated Weight x Quantity
+Profit Amount           = Final Quotation Amount - (Original Sheet Cost x Quantity)
 ```
 
-`Material Rate` and `Profit Margin` default to the material's stored
-`selling_rate`/`profit_margin` (editable via the `UPDATE RATE` WhatsApp
-command) but can be overridden per-quotation without changing the global
-default. This replaces the original geometry-based approach
-(`length x width x thickness x density`, see `weight_estimation.py`) for
-all new quotations; the 3 pre-existing production rows created under the
-old design are tagged `pricing_model == "legacy_v1"` and keep using that
+`Material.density` is stored in g/cm^3 (the unit shop employees recognise,
+e.g. mild steel ~7.85) and converted to kg/m^3 internally (x 1000).
+`Selling Price Per Kg` is **always a manual entry** -- there is no
+auto-computed profit margin anymore; the system shows the break-even cost
+and the employee types their own business-judgment selling price via a
+follow-up `PRICE` command (the system has no conversational memory, so
+this is a two-step, quotation-number-linked flow, the same pattern
+`ATTACH`/`CHARGED` already use). This replaces both the original
+geometry-based approach (`length x width x thickness x density`, see
+`weight_estimation.py`) and an interim typed-Net-Weight-plus-margin
+formula; the 3 pre-existing production rows created under the original
+design are tagged `pricing_model == "legacy_v1"` and keep using that
 older calculation path (see "Two pricing models" below).
+
+`CHARGED <number> [amount]` records what was actually invoiced once a job
+is done, for estimated-vs-actual tracking: omitting the amount means
+"charged exactly the Final Quotation Amount" (zero difference); rejected
+(422) until the quotation has been priced.
 
 ## WhatsApp command syntax
 
@@ -103,12 +124,14 @@ Command" Code node (see `n8n/workflows/assistant.ts` and
 
 | Command | Purpose |
 |---|---|
-| `NEW QUOTATION` | Create a quotation (Customer, Phone, Material, Thickness, Net Weight, Waste%, Rate, Margin, Laser Charges, Other Charges, Quantity, Remarks). |
+| `NEW QUOTATION` | Create a quotation (Customer, Phone, Material, Length, Width, Thickness, Quantity, Waste%, optional Original Sheet Weight, Remarks). Weight/cost are derived automatically; the quotation is created **unpriced**. |
 | `ATTACH <number>` | Sent as an image/document's caption -- uploads the design file to `Quotations/{number}/...` and attaches it. Always a separate, follow-up message (never combined with `NEW QUOTATION`). |
-| `UPDATE RATE` | Update a material's stored selling rate and/or profit margin by name. |
+| `UPDATE RATE` | Update a material's stored purchase rate and/or profit margin by name. |
 | `SEARCH` | Filter by customer name/phone, quotation number, material, and/or date range. |
 | `GET PDF` / `GET DXF` / `GET IMAGE <number>` | Fetch a quotation's PDF link (generating it on demand if missing), design file, or image. |
-| `EDIT <number>` | Partially update a quotation's fields; recomputes all totals. `flat_v2` only. |
+| `EDIT <number>` | Partially update a quotation's fields; recomputes weight/cost (and the final amount too, if already priced). `flat_v2` only. |
+| `PRICE <number> <selling price per kg>` | The manual pricing step -- sets the one number that's always business judgment, computes the Final Quotation Amount/Profit, and generates the first PDF. |
+| `CHARGED <number> [amount]` | Records the actual amount invoiced (defaults to the Final Quotation Amount if omitted) and the difference. Rejected until priced. |
 | `DUPLICATE <number>` | Clone a quotation's commercial fields into a new quotation number. `flat_v2` only. |
 | `DASHBOARD` | Admin-only: total/today's quotation counts, this month's revenue, most-used material, recent quotations. |
 
@@ -154,23 +177,27 @@ FastAPI and the database.
 | `material_price_history`     | A full snapshot row written every time a material's rates/margin change -- the audit trail the spec requires. |
 | `laser_cutting_rates`        | One current rate row per `LaserChargeMethod` (`flat_per_design`, `flat_per_job`, `per_kg`, `per_sheet`), editable by any employee. |
 | `laser_cutting_rate_history` | A snapshot row per rate change, mirroring `material_price_history`. |
-| `quotations`                 | One customer request. `pricing_model` (`legacy_v1`/`flat_v2`) discriminates the two shapes described above. `legacy_v1` fields: `laser_charge_method`/`laser_rate_value` (now nullable) plus a `designs` collection. `flat_v2` fields live directly on the row: `customer_phone`, `material_id`, `thickness`, `net_weight`, `waste_percent`, `effective_weight`, `material_rate`, `material_cost`, `other_charges`, `subtotal`, `profit_margin`, `profit_amount`, `quantity`, `remarks`, `design_file_url`, `image_url`, `excel_synced_at`. Shared: `laser_charge_total` (flat number for `flat_v2`, computed total for `legacy_v1`), `final_total`, `pdf_url`. |
+| `quotations`                 | One customer request. `pricing_model` (`legacy_v1`/`flat_v2`) discriminates the two shapes described above. `legacy_v1` fields: `laser_charge_method`/`laser_rate_value` (now nullable) plus a `designs` collection. `flat_v2` fields live directly on the row: `customer_phone`, `material_id`, `length_value`/`length_unit`, `width_value`/`width_unit`, `thickness`, `area_m2`, `volume_m3`, `net_weight` (weight before waste), `waste_percent`, `waste_weight`, `effective_weight` (final estimated weight), `original_sheet_weight_manual` (reference only), `material_rate` (purchase rate snapshot), `material_cost` (original sheet cost), `other_charges`, `subtotal` (break-even cost/kg), `selling_price_per_kg`, `profit_margin` (unused by `flat_v2`), `profit_amount`, `quantity`, `actual_amount_charged`, `amount_difference`, `remarks`, `design_file_url`, `image_url`, `excel_synced_at`. Shared: `laser_charge_total` (hardcoded `0` for `flat_v2`, computed total for `legacy_v1`), `final_total` (Final Quotation Amount; `0` sentinel until `PRICE` is set), `pdf_url` (`NULL` until priced). |
 | `designs`                    | One uploaded file within a **`legacy_v1`** quotation only -- `flat_v2` quotations don't create these. Own material/thickness/length/width/quantity and cost breakdown (`estimated_weight`, `material_rate`, `material_purchase_rate`, `material_cost`), snapshotted at quotation time so historical reports stay accurate after rates change. |
 
-Three Alembic revisions exist: `3b1191038466_add_core_tables.py` (Phase 2's
+Four Alembic revisions exist: `3b1191038466_add_core_tables.py` (Phase 2's
 five core tables), `1900eb8ee65f_add_laser_cutting_rates_and_design_.py`
-(Phase 3's laser cutting rate tables), and
-`2c7bf120c97f_add_flat_pricing_v2_fields.py` (the formula-only redesign:
-`pricing_model` + every `flat_v2` column above, purely additive so the 3
-pre-existing rows classify as `legacy_v1` for free via the server default).
-All three were **hand-written rather than autogenerated**: no live Postgres
-instance was available in the environment they were authored in, and
-autogenerating against a different SQL dialect can silently produce DDL
-that's subtly wrong for Postgres. All three were verified with `alembic
-upgrade head --sql` (offline mode, Postgres dialect) to confirm the
-generated DDL is correct, and with a full pytest suite running the same
-models against SQLite -- **the newest revision has not yet been run
-directly against the live Supabase database**, unlike the first two.
+(Phase 3's laser cutting rate tables), `2c7bf120c97f_add_flat_pricing_v2_fields.py`
+(the formula-only redesign: `pricing_model` + the original `flat_v2`
+columns), and `7a4d9e2f6c31_add_dimension_based_weight_fields.py` (the
+dimension-based weight estimation redesign: `length_value`/`length_unit`,
+`width_value`/`width_unit`, `area_m2`, `volume_m3`, `waste_weight`,
+`original_sheet_weight_manual`, `selling_price_per_kg`,
+`actual_amount_charged`, `amount_difference` -- purely additive, no
+changes to `materials`). All four were **hand-written rather than
+autogenerated**: no live Postgres instance was available in the
+environment they were authored in, and autogenerating against a different
+SQL dialect can silently produce DDL that's subtly wrong for Postgres. All
+four were verified with `alembic upgrade head --sql` (offline mode,
+Postgres dialect) to confirm the generated DDL is correct, and with a full
+pytest suite running the same models against SQLite -- **the newest
+revision has not yet been run directly against the live Supabase
+database**, unlike the first three.
 
 ## API layer (Phase 3)
 
@@ -193,25 +220,29 @@ happens. Every request needs:
 | `GET /materials/{id}/price-history`                        | admin only     | Listed under the spec's ADMIN REPORTS section. |
 | `GET /laser-cutting-rates`, `PATCH /{method}`, `GET /{method}/history` | any employee | `PATCH` both creates (first use) and updates a method's rate. |
 | `PATCH /materials/by-name/{name}/rates`                    | any employee   | Same as above, resolved by name (case-insensitive exact match) -- the shape the `UPDATE RATE` WhatsApp command naturally supplies. |
-| `POST /quotations`                                         | any employee   | Creates a `flat_v2` quotation -- runs the formula pipeline, see below. |
+| `POST /quotations`                                         | any employee   | Creates an **unpriced** `flat_v2` quotation -- runs the weight/cost pipeline, see below. |
 | `GET /quotations`, `GET /quotations/{quotation_number}`     | any employee   | Search by customer name/phone, quotation number, material, and/or date range. |
-| `PATCH /quotations/{quotation_number}`                     | any employee   | Partial edit of a `flat_v2` quotation; recomputes all totals. Rejects `legacy_v1` rows (422). |
+| `PATCH /quotations/{quotation_number}`                     | any employee   | Partial edit of a `flat_v2` quotation; recomputes weight/cost (and the final amount, if already priced). Rejects `legacy_v1` rows (422). |
+| `PATCH /quotations/{quotation_number}/price`               | any employee   | The `PRICE` command -- sets `selling_price_per_kg`, computes `final_total`/`profit_amount`, generates the first PDF. Rejects `legacy_v1` rows (422). |
+| `PATCH /quotations/{quotation_number}/charged`             | any employee   | The `CHARGED` command -- records `actual_amount_charged`/`amount_difference`. Rejects unpriced or `legacy_v1` quotations (422). |
 | `PATCH /quotations/{quotation_number}/files`               | any employee   | Attaches `design_file_url`/`image_url` after an `ATTACH` command -- never clears the sibling field. |
-| `POST /quotations/{quotation_number}/duplicate`            | any employee   | Snapshots a `flat_v2` quotation's commercial fields into a new quotation number. Rejects `legacy_v1` rows (422). |
+| `POST /quotations/{quotation_number}/duplicate`            | any employee   | Snapshots a `flat_v2` quotation's commercial fields (including price, if set) into a new quotation number. Rejects `legacy_v1` rows (422). |
 | `POST /quotations/{quotation_number}/pdf`                  | any employee   | Generates (or regenerates) the quotation PDF via ReportLab, uploads to Supabase Storage, sets `pdf_url`. |
 | `GET /admin/reports/monthly?year=&month=`                  | admin only     | Revenue, estimated profit, total quotations/jobs, material usage, top customers. |
 | `GET /admin/reports/dashboard`                             | admin only     | Total/today's quotation counts, this month's revenue, most-used material, 5 most recent quotations -- the `DASHBOARD` WhatsApp command. |
 
-**Quotation creation** (`QuotationService.create_quotation_v2`) is the one
-place calculation happens, and it's plain deterministic Python (see
-`app/services/quotation_calculations.py` for the formula): resolve the
-material by name (404 if unknown), resolve `material_rate`/`profit_margin`
-from the material's stored values unless the employee typed an override,
-then run Effective Weight -> Material Cost -> Subtotal -> Profit -> Final
-Total. On success, two best-effort side effects run (failures are logged,
-never block the response): appending/updating a row in the persistent
-Excel workbook (`ExcelExportService`), and generating a PDF
-(`PdfService`). `EDIT`/`DUPLICATE` follow the same pattern.
+**Quotation creation** (`QuotationService.create_quotation_v2`) is plain
+deterministic Python (see `app/services/quotation_calculations.py` for the
+formula): resolve the material by name (404 if unknown), convert
+Length/Width to metres, then run Area -> Volume -> Weight Before Waste ->
+Waste Weight -> Final Estimated Weight -> Original Sheet Cost -> Break-even
+Cost Per Kg. The quotation is persisted **unpriced** (`selling_price_per_kg
+= NULL`, `final_total = 0`) -- Excel export runs best-effort immediately,
+but PDF generation is deliberately skipped until `set_selling_price` (the
+`PRICE` command) supplies the one manual number and computes the Final
+Quotation Amount/Profit Amount. `EDIT` recomputes the same pipeline (plus
+the final amount, if already priced); `DUPLICATE` copies every field
+verbatim including price, if set.
 
 The older geometry-based path (`estimate_weight_kg()`,
 `calculate_laser_charge()`, `LaserCuttingRateRepository`) is untouched but
@@ -255,7 +286,7 @@ exactly like any other input field.
 | Component | Where | Notes |
 |---|---|---|
 | FastAPI backend | Render (`https://cnc-shop-copilot.onrender.com`) | Confirmed live via `/health` and an authenticated `/api/v1/materials` call. Needs `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY`/`SUPABASE_QUOTATIONS_BUCKET` env vars added for the new Excel/PDF integration -- not yet set on Render as of this writing. |
-| Database | Supabase Postgres | First two Alembic revisions applied to the live database; the third (`2c7bf120c97f`, flat pricing v2) has only been verified offline + against SQLite so far, not yet run against the live instance. |
+| Database | Supabase Postgres | First two Alembic revisions applied to the live database; the third (`2c7bf120c97f`, flat pricing v2) and fourth (`7a4d9e2f6c31`, dimension-based weight fields) have only been verified offline + against SQLite so far, not yet run against the live instance. |
 | File storage | Supabase Storage, bucket `design-uploads` (public, legacy) | Employee-uploaded files under the old design. No longer written to going forward. |
 | File storage (current) | Supabase Storage, bucket `quotations` (public, **not yet created**) | Folder-per-quotation (`Quotations/{number}/...`) for design files/images (via n8n's `ATTACH` flow) and system-generated Excel/PDFs (via the backend's `storage_client.py`). |
 | Workflow automation | n8n Cloud (`abdulrahman08.app.n8n.cloud`) | See [`n8n/workflows/`](../n8n/workflows/) and [`N8N_WORKFLOWS.md`](N8N_WORKFLOWS.md). n8n Cloud doesn't expose OS environment variables, so every backend URL is hardcoded directly into the workflow `.ts` files rather than read from `$env`. |
@@ -330,10 +361,10 @@ node-by-node breakdown and current live-testing status.
       media download + Supabase Storage upload for design files. Backend
       needed zero changes -- n8n owns WhatsApp/storage credentials entirely.
 - [ ] **Phase 6 — AI vision integration**: **superseded, not planned** --
-      the formula-only redesign replaced geometry/vision-based weight
-      estimation with a typed Net Weight + Waste% for all new quotations
-      (see "Pricing formula" above). `metal_area_ratio`/vision fields
-      remain only for the 3 `legacy_v1` historical rows.
+      weight is now derived automatically from typed physical dimensions
+      (Length/Width/Thickness) and the material's density, never from
+      vision/OCR (see "Pricing formula" above). `metal_area_ratio`/vision
+      fields remain only for the 3 `legacy_v1` historical rows.
 - [x] **Phase 7 — PDF generation**: ReportLab-based quotation PDFs, done as
       part of the formula-only redesign (`app/services/pdf_service.py`),
       branching layout by `pricing_model` so both legacy and current

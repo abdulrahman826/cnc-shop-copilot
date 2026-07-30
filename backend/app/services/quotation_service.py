@@ -6,9 +6,17 @@ file. The older geometry-based creation path (`pricing_model ==
 "legacy_v1"`) has been retired along with the AI Agent that used to
 collect its input conversationally; `get_by_number`/`search` still read
 those 3 pre-existing rows correctly, but nothing creates new ones anymore.
+
+`create_quotation_v2` creates a quotation **unpriced**: the weight/cost
+breakdown is fully computed, but `selling_price_per_kg` stays `None` and
+`final_total` stays at its `0` sentinel until a follow-up `PRICE` command
+calls `set_selling_price` -- see app/db/models/quotation.py's docstring.
+No PDF is generated until that point either, since there's nothing final
+to show beforehand.
 """
 
 import logging
+from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
@@ -18,22 +26,31 @@ from app.db.models.user import User
 from app.repositories.material_repository import MaterialRepository
 from app.repositories.quotation_repository import QuotationRepository
 from app.schemas.quotation import (
+    QuotationChargedUpdate,
     QuotationCreateFlat,
     QuotationFileAttach,
     QuotationSearchParams,
+    QuotationSetPrice,
     QuotationUpdate,
 )
 from app.services.excel_export_service import ExcelExportService
 from app.services.pdf_service import PdfService
 from app.services.quotation_calculations import (
-    calculate_effective_weight,
-    calculate_final_total,
-    calculate_material_cost,
-    calculate_profit,
-    calculate_subtotal,
+    calculate_area_m2,
+    calculate_breakeven_cost_per_kg,
+    calculate_final_estimated_weight,
+    calculate_final_quotation_amount,
+    calculate_original_sheet_cost,
+    calculate_profit_amount,
+    calculate_volume_m3,
+    calculate_waste_weight,
+    calculate_weight_before_waste,
+    convert_length_to_meters,
 )
 
 logger = logging.getLogger(__name__)
+
+_UNPRICED_TOTAL = Decimal("0.00")
 
 
 class QuotationService:
@@ -49,34 +66,53 @@ class QuotationService:
         return f"Q{sequence:04d}"
 
     def _sync_excel_and_pdf(
-        self, quotation: Quotation, *, log_level: int = logging.WARNING
+        self, quotation: Quotation, *, log_level: int = logging.WARNING, skip_pdf: bool = False
     ) -> None:
         """Best-effort: a Supabase Storage outage must never block the caller."""
         self.excel.append_or_update_quotation_row(quotation)
-        try:
-            self.pdf.generate(quotation)
-        except Exception:
-            logger.log(
-                log_level,
-                "Failed to (re)generate PDF for quotation %s",
-                quotation.quotation_number,
-                exc_info=True,
-            )
+        if not skip_pdf:
+            try:
+                self.pdf.generate(quotation)
+            except Exception:
+                logger.log(
+                    log_level,
+                    "Failed to (re)generate PDF for quotation %s",
+                    quotation.quotation_number,
+                    exc_info=True,
+                )
         self.db.commit()
+
+    def _compute_weight_and_cost(self, quotation: Quotation, material) -> None:
+        """Populates every field derivable before a selling price is known."""
+        length_m = convert_length_to_meters(quotation.length_value, quotation.length_unit)
+        width_m = convert_length_to_meters(quotation.width_value, quotation.width_unit)
+        area_m2 = calculate_area_m2(length_m, width_m)
+        volume_m3 = calculate_volume_m3(area_m2, quotation.thickness)
+        weight_before_waste = calculate_weight_before_waste(volume_m3, material.density)
+        waste_weight = calculate_waste_weight(weight_before_waste, quotation.waste_percent)
+        final_estimated_weight = calculate_final_estimated_weight(
+            weight_before_waste, waste_weight
+        )
+        original_sheet_cost = calculate_original_sheet_cost(
+            weight_before_waste, material.purchase_rate
+        )
+        breakeven_cost_per_kg = calculate_breakeven_cost_per_kg(
+            original_sheet_cost, final_estimated_weight
+        )
+
+        quotation.area_m2 = area_m2
+        quotation.volume_m3 = volume_m3
+        quotation.net_weight = weight_before_waste
+        quotation.waste_weight = waste_weight
+        quotation.effective_weight = final_estimated_weight
+        quotation.material_rate = material.purchase_rate
+        quotation.material_cost = original_sheet_cost
+        quotation.subtotal = breakeven_cost_per_kg
 
     def create_quotation_v2(self, payload: QuotationCreateFlat, actor: User) -> Quotation:
         material = self.materials.get_by_name_ci(payload.material_name)
         if material is None:
             raise NotFoundException(f"Material '{payload.material_name}' not found")
-
-        material_rate = payload.rate if payload.rate is not None else material.selling_rate
-        profit_margin = payload.margin if payload.margin is not None else material.profit_margin
-
-        effective_weight = calculate_effective_weight(payload.net_weight, payload.waste_percent)
-        material_cost = calculate_material_cost(effective_weight, material_rate)
-        subtotal = calculate_subtotal(material_cost, payload.laser_charges, payload.other_charges)
-        profit_amount = calculate_profit(subtotal, profit_margin)
-        final_total = calculate_final_total(subtotal, profit_amount)
 
         quotation = Quotation(
             quotation_number=self._generate_v2_quotation_number(),
@@ -85,26 +121,76 @@ class QuotationService:
             customer_phone=payload.customer_phone,
             employee=actor,
             material_id=material.id,
+            material=material,
+            length_value=payload.length_value,
+            length_unit=payload.length_unit,
+            width_value=payload.width_value,
+            width_unit=payload.width_unit,
             thickness=payload.thickness,
-            net_weight=payload.net_weight,
             waste_percent=payload.waste_percent,
-            effective_weight=effective_weight,
-            material_rate=material_rate,
-            material_cost=material_cost,
-            laser_charge_total=payload.laser_charges,
-            other_charges=payload.other_charges,
-            subtotal=subtotal,
-            profit_margin=profit_margin,
-            profit_amount=profit_amount,
+            original_sheet_weight_manual=payload.original_sheet_weight_manual,
             quantity=payload.quantity,
             remarks=payload.remarks,
-            final_total=final_total,
+            final_total=_UNPRICED_TOTAL,
         )
+        self._compute_weight_and_cost(quotation, material)
+
         self.quotations.create(quotation)
         self.db.commit()
         self.db.refresh(quotation)
 
+        self._sync_excel_and_pdf(quotation, skip_pdf=True)
+        return quotation
+
+    def set_selling_price(
+        self, quotation_number: str, payload: QuotationSetPrice, actor: User
+    ) -> Quotation:
+        quotation = self.get_by_number(quotation_number)
+        if quotation.pricing_model != "flat_v2":
+            raise ValidationException(
+                f"Quotation '{quotation_number}' is an old-format quotation and can't be priced."
+            )
+
+        quotation.selling_price_per_kg = payload.selling_price_per_kg
+        quotation.final_total = calculate_final_quotation_amount(
+            payload.selling_price_per_kg, quotation.effective_weight, quotation.quantity
+        )
+        quotation.profit_amount = calculate_profit_amount(
+            quotation.final_total, quotation.material_cost, quotation.quantity
+        )
+
+        self.db.commit()
+        self.db.refresh(quotation)
+
         self._sync_excel_and_pdf(quotation)
+        return quotation
+
+    def record_actual_amount(
+        self, quotation_number: str, payload: QuotationChargedUpdate
+    ) -> Quotation:
+        quotation = self.get_by_number(quotation_number)
+        if quotation.pricing_model != "flat_v2":
+            raise ValidationException(
+                f"Quotation '{quotation_number}' is an old-format quotation and can't be charged."
+            )
+        if quotation.final_total <= 0:
+            raise ValidationException(
+                f"Quotation '{quotation_number}' hasn't been priced yet -- send "
+                f"PRICE {quotation_number} <selling price per kg> first."
+            )
+
+        actual = (
+            payload.actual_amount_charged
+            if payload.actual_amount_charged is not None
+            else quotation.final_total
+        )
+        quotation.actual_amount_charged = actual
+        quotation.amount_difference = actual - quotation.final_total
+
+        self.db.commit()
+        self.db.refresh(quotation)
+
+        self._sync_excel_and_pdf(quotation, skip_pdf=True)
         return quotation
 
     def attach_files(self, quotation_number: str, payload: QuotationFileAttach) -> Quotation:
@@ -136,50 +222,42 @@ class QuotationService:
             quotation.remarks = payload.remarks
         if payload.quantity is not None:
             quotation.quantity = payload.quantity
+        if payload.length_value is not None:
+            quotation.length_value = payload.length_value
+        if payload.length_unit is not None:
+            quotation.length_unit = payload.length_unit
+        if payload.width_value is not None:
+            quotation.width_value = payload.width_value
+        if payload.width_unit is not None:
+            quotation.width_unit = payload.width_unit
         if payload.thickness is not None:
             quotation.thickness = payload.thickness
-        if payload.net_weight is not None:
-            quotation.net_weight = payload.net_weight
         if payload.waste_percent is not None:
             quotation.waste_percent = payload.waste_percent
-        if payload.laser_charges is not None:
-            quotation.laser_charge_total = payload.laser_charges
-        if payload.other_charges is not None:
-            quotation.other_charges = payload.other_charges
+        if payload.original_sheet_weight_manual is not None:
+            quotation.original_sheet_weight_manual = payload.original_sheet_weight_manual
 
-        material_changed = False
         if payload.material_name is not None:
             material = self.materials.get_by_name_ci(payload.material_name)
             if material is None:
                 raise NotFoundException(f"Material '{payload.material_name}' not found")
             quotation.material_id = material.id
             quotation.material = material
-            material_changed = True
+        else:
+            material = quotation.material
 
-        # An explicit override always wins; otherwise only re-resolve from the
-        # (possibly just-changed) Material -- an unrelated field edit must not
-        # silently reset a rate/margin the employee deliberately overrode earlier.
-        if payload.rate is not None:
-            quotation.material_rate = payload.rate
-        elif material_changed:
-            quotation.material_rate = quotation.material.selling_rate
+        self._compute_weight_and_cost(quotation, material)
 
-        if payload.margin is not None:
-            quotation.profit_margin = payload.margin
-        elif material_changed:
-            quotation.profit_margin = quotation.material.profit_margin
-
-        quotation.effective_weight = calculate_effective_weight(
-            quotation.net_weight, quotation.waste_percent
-        )
-        quotation.material_cost = calculate_material_cost(
-            quotation.effective_weight, quotation.material_rate
-        )
-        quotation.subtotal = calculate_subtotal(
-            quotation.material_cost, quotation.laser_charge_total, quotation.other_charges
-        )
-        quotation.profit_amount = calculate_profit(quotation.subtotal, quotation.profit_margin)
-        quotation.final_total = calculate_final_total(quotation.subtotal, quotation.profit_amount)
+        # The selling price itself never resets on a dimension/material edit,
+        # but the amount it produces must stay consistent with the freshly
+        # recomputed weight/cost -- an unpriced quotation simply stays unpriced.
+        if quotation.selling_price_per_kg is not None:
+            quotation.final_total = calculate_final_quotation_amount(
+                quotation.selling_price_per_kg, quotation.effective_weight, quotation.quantity
+            )
+            quotation.profit_amount = calculate_profit_amount(
+                quotation.final_total, quotation.material_cost, quotation.quantity
+            )
 
         self.db.commit()
         self.db.refresh(quotation)
@@ -187,7 +265,10 @@ class QuotationService:
         # An edit changing the numbers but leaving a stale PDF at the same URL
         # would be misleading, so a regeneration failure here is logged loudly
         # (still non-blocking) rather than at the quieter create/duplicate level.
-        self._sync_excel_and_pdf(quotation, log_level=logging.ERROR)
+        # Still unpriced quotations have no PDF to regenerate yet.
+        self._sync_excel_and_pdf(
+            quotation, log_level=logging.ERROR, skip_pdf=quotation.selling_price_per_kg is None
+        )
         return quotation
 
     def duplicate_quotation(self, quotation_number: str, actor: User) -> Quotation:
@@ -205,15 +286,22 @@ class QuotationService:
             customer_phone=source.customer_phone,
             employee=actor,
             material_id=source.material_id,
+            length_value=source.length_value,
+            length_unit=source.length_unit,
+            width_value=source.width_value,
+            width_unit=source.width_unit,
             thickness=source.thickness,
+            area_m2=source.area_m2,
+            volume_m3=source.volume_m3,
             net_weight=source.net_weight,
             waste_percent=source.waste_percent,
+            waste_weight=source.waste_weight,
             effective_weight=source.effective_weight,
+            original_sheet_weight_manual=source.original_sheet_weight_manual,
             material_rate=source.material_rate,
             material_cost=source.material_cost,
-            laser_charge_total=source.laser_charge_total,
-            other_charges=source.other_charges,
             subtotal=source.subtotal,
+            selling_price_per_kg=source.selling_price_per_kg,
             profit_margin=source.profit_margin,
             profit_amount=source.profit_amount,
             quantity=source.quantity,
@@ -229,7 +317,7 @@ class QuotationService:
         self.db.commit()
         self.db.refresh(duplicate)
 
-        self._sync_excel_and_pdf(duplicate)
+        self._sync_excel_and_pdf(duplicate, skip_pdf=duplicate.selling_price_per_kg is None)
         return duplicate
 
     def get_by_number(self, quotation_number: str) -> Quotation:

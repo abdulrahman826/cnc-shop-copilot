@@ -34,23 +34,35 @@ remains safe to keep separate since it has no trigger at all.
 Employees send one message per action -- first line is a command
 keyword, remaining lines are `Label: value` pairs (label matching is
 case-insensitive and tolerates minor variants, e.g. `Waste%`/`Waste %`/
-`Waste`):
+`Waste`). There is no weight field to fill in -- weight is derived
+automatically from dimensions and the material's density:
 
 ```
 NEW QUOTATION
 Customer: ABC Ltd
 Phone: 9876543210
 Material: Mild Steel
-Thickness: 5
-Net Weight: 12.5
-Waste%: 10
-Rate: 60            (optional -- overrides the material's stored rate)
-Margin: 20          (optional -- overrides the material's stored margin)
-Laser Charges: 500
-Other Charges: 100  (optional, default 0)
-Quantity: 4         (optional, informational only)
+Length: 5 ft         (bare numbers default to feet; also accepts in/inches/"/')
+Width: 4 ft
+Thickness: 3
+Quantity: 10
+Waste%: 8
+Original Sheet Weight: 8.2  (optional, reference only -- never used in any calculation)
 Remarks: urgent job (optional)
 ```
+
+The reply shows the computed Area/Volume/Weight-before-waste/Waste-weight/
+Final-estimated-weight/Original-sheet-cost/Break-even-cost-per-kg, and the
+quotation is created **unpriced** (no grand total, no PDF yet). Set the
+price with a follow-up message, using the quotation number from that reply:
+
+```
+PRICE Q0007 45.5
+```
+
+This is always a manual, business-judgment number -- never an
+auto-computed margin. It sets the Final Quotation Amount/Profit and
+generates the first PDF.
 
 Then, as a **separate follow-up message** with the design file attached
 (image or document) and this as its caption:
@@ -81,8 +93,12 @@ GET PDF Q0007      /      GET DXF Q0007      /      GET IMAGE Q0007
 ```
 ```
 EDIT Q0007
-Net Weight: 15
-Waste%: 8
+Waste%: 5
+Quantity: 12
+```
+```
+CHARGED Q0007            (defaults to the Final Quotation Amount)
+CHARGED Q0007 9500        (records the actual amount invoiced instead)
 ```
 ```
 DUPLICATE Q0007
@@ -95,14 +111,15 @@ DASHBOARD
 `EDIT`/`DUPLICATE` only work on quotations created under the new formula
 (`pricing_model == "flat_v2"`) -- the 3 historical quotations created
 under the old geometry-based design are read-only under these two
-commands (a clean error reply, not a crash).
+commands (a clean error reply, not a crash). `CHARGED` is rejected (422)
+until the quotation has been `PRICE`d.
 
 ## Architecture
 
 **`assistant.ts`**: WhatsApp Trigger -> "Is Incoming Message?" (Filter,
 drops Meta's delivery-status callbacks) -> "Parse Command" (Code node,
 plain JS, no AI) -> "Has Parse Error?" (IF) -> either a plain-text error
-reply, or "Route by Command" (Switch, 8 branches) -> one backend HTTP
+reply, or "Route by Command" (Switch, 10 branches) -> one backend HTTP
 call per command -> "Format Reply" (Code node, plain JS) -> "Send
 WhatsApp Reply". See [`../../docs/N8N_WORKFLOWS.md`](../../docs/N8N_WORKFLOWS.md)
 for the full node-by-node breakdown.
@@ -132,11 +149,15 @@ backend produces, not files an employee uploads.
 ## Current live status
 
 - **Backend**: deployed to Render at `https://cnc-shop-copilot.onrender.com`,
-  but **the redesign's backend changes have not been deployed there yet**
-  (see `docs/TODO.md`). Every HTTP node's URL is hardcoded to this address
-  (n8n Cloud doesn't expose OS environment variables).
-- **Database**: real Supabase Postgres project; the redesign's new Alembic
-  migration has **not yet been run against it** (only verified offline).
+  but **this dimension-based redesign's backend changes have not been
+  deployed there yet** (see `docs/TODO.md`). Every HTTP node's URL is
+  hardcoded to this address (n8n Cloud doesn't expose OS environment
+  variables). A prior formula-only redesign (typed Net Weight + Waste%)
+  *was* deployed and live-tested (`NEW QUOTATION` confirmed delivered over
+  real WhatsApp) -- this rebuild supersedes that formula.
+- **Database**: real Supabase Postgres project; this redesign's new
+  Alembic migration (`7a4d9e2f6c31_add_dimension_based_weight_fields`)
+  has **not yet been run against it** (only verified offline).
 - **Admin user**: `Shaikh Abdul Rahman` (`919010100980`, `role=admin`) --
   used for `X-Employee-Phone` fields and as the Monthly Admin Report
   recipient.
@@ -166,15 +187,19 @@ backend produces, not files an employee uploads.
 
 ## Setup still required
 
-1. **Create the new Supabase Storage bucket `quotations`** (public) --
-   separate from the old `design-uploads` bucket, which nothing writes to
-   anymore.
-2. **Paste the Supabase secret key** into the blank `apikey` header field
-   on "Upload to Supabase Storage" inside n8n.
-3. **Deploy the updated backend to Render** and add
-   `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY`/`SUPABASE_QUOTATIONS_BUCKET`
-   to its environment variables.
-4. **Run the new Alembic migration** against the live Supabase database.
-5. **Live-test every command** over real WhatsApp -- nothing in the
-   redesigned flow has been tried against the real Meta test number yet.
-   See `docs/TODO.md` for the full checklist.
+1. **Deploy the updated backend to Render** (dimension-based fields,
+   two-step price/charged routes).
+2. **Run the new Alembic migration**
+   (`7a4d9e2f6c31_add_dimension_based_weight_fields`) against the live
+   Supabase database.
+3. **Update the live `assistant.ts` workflow in n8n** -- `validate_workflow`
+   then `update_workflow`/`create_workflow_from_code` to replace
+   `tByLqeM4r0toaea9`'s `new_quotation`/`edit` branches and add the new
+   `price`/`charged` cases.
+4. **Live-test every command** over real WhatsApp, especially `NEW
+   QUOTATION` with the new dimension fields, `PRICE`, and `CHARGED`
+   before/after pricing. See `docs/TODO.md` for the full checklist.
+
+(The Supabase `quotations` bucket, its `apikey` header, and the
+Supabase/env-var setup for Excel/PDF were already completed for the prior
+formula-only redesign and carry over unchanged.)

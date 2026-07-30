@@ -76,6 +76,7 @@ Other commands:
 ```
 UPDATE RATE
 Material: Mild Steel
+Density: 7.86     (optional -- g/cm3, used by the weight formula)
 Rate: 65
 Margin: 22
 ```

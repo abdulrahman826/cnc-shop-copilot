@@ -1,10 +1,13 @@
 """MaterialPriceHistory model.
 
-A full snapshot of a Material's rates/margin is written here every time an
-employee updates one, satisfying the requirement that "every update must be
-recorded in a history table." Snapshotting all three fields (rather than a
-single changed-field diff) keeps the history trivially readable -- one row
-is a complete point-in-time view of the material's pricing.
+A full snapshot of a Material's rates/margin/density is written here every
+time an employee updates one, satisfying the requirement that "every update
+must be recorded in a history table." Snapshotting all fields (rather than
+a single changed-field diff) keeps the history trivially readable -- one
+row is a complete point-in-time view of the material's pricing.
+
+`density` is nullable because rows written before density became editable
+have no value for it -- not because a new snapshot can ever omit it.
 """
 
 from datetime import datetime
@@ -26,6 +29,7 @@ class MaterialPriceHistory(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     material_id: Mapped[int] = mapped_column(ForeignKey("materials.id"), index=True)
 
+    density: Mapped[float | None] = mapped_column(Numeric(8, 4), default=None)
     purchase_rate: Mapped[float] = mapped_column(Numeric(12, 2))
     selling_rate: Mapped[float] = mapped_column(Numeric(12, 2))
     profit_margin: Mapped[float] = mapped_column(Numeric(6, 2))

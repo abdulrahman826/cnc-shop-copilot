@@ -205,6 +205,7 @@ const wastePercent = pick(['waste%', 'waste %', 'waste']);
 const originalSheetWeight = pick(['original sheet weight', 'original weight', 'actual weight']);
 const rate = pick(['rate']);
 const margin = pick(['margin', 'profit margin']);
+const density = pick(['density']);
 const remarks = pick(['remarks', 'remark']);
 const dateFrom = pick(['date from', 'from']);
 const dateTo = pick(['date to', 'to']);
@@ -243,10 +244,13 @@ if (command === 'new_quotation') {
   args.mediaId = message.image?.id ?? message.document?.id ?? null;
 } else if (command === 'update_rate') {
   if (!materialName) errors.push('Material name is required (e.g. "Material: Mild Steel").');
-  if (rate === null && margin === null) errors.push('Provide at least a new Rate or Margin to update.');
+  if (rate === null && margin === null && density === null) {
+    errors.push('Provide at least a new Rate, Margin, or Density to update.');
+  }
   args.material_name = materialName;
   args.rate = parseNumber(rate, 'Rate');
   args.margin = parseNumber(margin, 'Margin');
+  args.density = parseNumber(density, 'Density');
 } else if (command === 'search') {
   args.customer_name = customerName;
   args.customer_phone = customerPhone;
@@ -498,6 +502,7 @@ const updateMaterialRateByName = node({
       contentType: 'json',
       specifyBody: 'json',
       jsonBody: {
+        density: expr("{{ $('Parse Command').item.json.args.density }}"),
         purchase_rate: expr("{{ $('Parse Command').item.json.args.rate }}"),
         profit_margin: expr("{{ $('Parse Command').item.json.args.margin }}")
       }
@@ -766,7 +771,7 @@ if (command === 'new_quotation') {
 } else if (command === 'attach') {
   output = \`Got it -- file attached to \${args.quotationNumber}.\`;
 } else if (command === 'update_rate') {
-  output = \`Updated \${result.name}: purchase rate is now \${money(result.purchase_rate)}, margin \${money(result.profit_margin)}%.\`;
+  output = \`Updated \${result.name}: density \${result.density} g/cm3, purchase rate is now \${money(result.purchase_rate)}, margin \${money(result.profit_margin)}%.\`;
 } else if (command === 'search') {
   const list = result.results || [];
   output = list.length === 0

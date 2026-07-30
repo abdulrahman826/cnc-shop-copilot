@@ -63,6 +63,44 @@ def test_admin_can_create_material_and_employee_can_update_its_rates(
     assert update_response.json()["selling_rate"] == "250.00"
     # untouched fields survive a partial update
     assert update_response.json()["purchase_rate"] == "200.00"
+    assert update_response.json()["density"] == "2.7000"
+
+
+def test_employee_can_update_material_density(
+    api_client: TestClient, db_session: Session
+) -> None:
+    _seed_users(db_session)
+
+    create_response = api_client.post(
+        "/api/v1/materials",
+        json={
+            "name": "Stainless Steel",
+            "density": "8.00",
+            "purchase_rate": "220.00",
+            "selling_rate": "260.00",
+            "profit_margin": "18.00",
+        },
+        headers={"X-Employee-Phone": ADMIN_PHONE},
+    )
+    assert create_response.status_code == 201
+    material_id = create_response.json()["id"]
+
+    update_response = api_client.patch(
+        f"/api/v1/materials/{material_id}/rates",
+        json={"density": "7.98"},
+        headers={"X-Employee-Phone": EMPLOYEE_PHONE},
+    )
+    assert update_response.status_code == 200
+    assert update_response.json()["density"] == "7.9800"
+    # untouched fields survive a density-only update
+    assert update_response.json()["purchase_rate"] == "220.00"
+
+    history_response = api_client.get(
+        f"/api/v1/materials/{material_id}/price-history",
+        headers={"X-Employee-Phone": ADMIN_PHONE},
+    )
+    assert history_response.status_code == 200
+    assert history_response.json()[0]["density"] == "7.9800"
 
 
 def test_employee_cannot_view_price_history_but_admin_can(

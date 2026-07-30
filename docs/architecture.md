@@ -126,7 +126,7 @@ Command" Code node (see `n8n/workflows/assistant.ts` and
 |---|---|
 | `NEW QUOTATION` | Create a quotation (Customer, Phone, Material, Length, Width, Thickness, Quantity, Waste%, optional Original Sheet Weight, Remarks). Weight/cost are derived automatically; the quotation is created **unpriced**. |
 | `ATTACH <number>` | Sent as an image/document's caption -- uploads the design file to `Quotations/{number}/...` and attaches it. Always a separate, follow-up message (never combined with `NEW QUOTATION`). |
-| `UPDATE RATE` | Update a material's stored purchase rate and/or profit margin by name. |
+| `UPDATE RATE` | Update a material's stored density, purchase rate, and/or profit margin by name. |
 | `SEARCH` | Filter by customer name/phone, quotation number, material, and/or date range. |
 | `GET PDF` / `GET DXF` / `GET IMAGE <number>` | Fetch a quotation's PDF link (generating it on demand if missing), design file, or image. |
 | `EDIT <number>` | Partially update a quotation's fields; recomputes weight/cost (and the final amount too, if already priced). `flat_v2` only. |
@@ -174,7 +174,7 @@ FastAPI and the database.
 |------------------------------|--------------------------------------------------------------------------|
 | `users`                      | Employees and admins. A single table with a `role` column (`employee`/`admin`) -- "employee" and "admin" are roles, not separate entities. Identity is the WhatsApp `phone_number`; there's no password since authentication flows through WhatsApp/n8n. |
 | `materials`                  | Current rate card: density (g/cm^3), purchase rate, selling rate, profit margin, and who last updated it. |
-| `material_price_history`     | A full snapshot row written every time a material's rates/margin change -- the audit trail the spec requires. |
+| `material_price_history`     | A full snapshot row written every time a material's density/rates/margin change -- the audit trail the spec requires. |
 | `laser_cutting_rates`        | One current rate row per `LaserChargeMethod` (`flat_per_design`, `flat_per_job`, `per_kg`, `per_sheet`), editable by any employee. |
 | `laser_cutting_rate_history` | A snapshot row per rate change, mirroring `material_price_history`. |
 | `quotations`                 | One customer request. `pricing_model` (`legacy_v1`/`flat_v2`) discriminates the two shapes described above. `legacy_v1` fields: `laser_charge_method`/`laser_rate_value` (now nullable) plus a `designs` collection. `flat_v2` fields live directly on the row: `customer_phone`, `material_id`, `length_value`/`length_unit`, `width_value`/`width_unit`, `thickness`, `area_m2`, `volume_m3`, `net_weight` (weight before waste), `waste_percent`, `waste_weight`, `effective_weight` (final estimated weight), `original_sheet_weight_manual` (reference only), `material_rate` (purchase rate snapshot), `material_cost` (original sheet cost), `other_charges`, `subtotal` (break-even cost/kg), `selling_price_per_kg`, `profit_margin` (unused by `flat_v2`), `profit_amount`, `quantity`, `actual_amount_charged`, `amount_difference`, `remarks`, `design_file_url`, `image_url`, `excel_synced_at`. Shared: `laser_charge_total` (hardcoded `0` for `flat_v2`, computed total for `legacy_v1`), `final_total` (Final Quotation Amount; `0` sentinel until `PRICE` is set), `pdf_url` (`NULL` until priced). |

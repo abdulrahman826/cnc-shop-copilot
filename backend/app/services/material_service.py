@@ -60,6 +60,8 @@ class MaterialService:
         """Apply a partial rate/margin update and record a full snapshot in history."""
         material = self.get_material(material_id)
 
+        if payload.density is not None:
+            material.density = payload.density
         if payload.purchase_rate is not None:
             material.purchase_rate = payload.purchase_rate
         if payload.selling_rate is not None:
@@ -71,6 +73,7 @@ class MaterialService:
         self.history.create(
             MaterialPriceHistory(
                 material_id=material.id,
+                density=material.density,
                 purchase_rate=material.purchase_rate,
                 selling_rate=material.selling_rate,
                 profit_margin=material.profit_margin,

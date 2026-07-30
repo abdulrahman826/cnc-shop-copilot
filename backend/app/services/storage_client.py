@@ -55,10 +55,26 @@ class StorageClient:
         return self.public_url(path)
 
     def download_object(self, path: str) -> bytes | None:
-        """Download `path`, or return None if it doesn't exist yet (404)."""
+        """Download `path`, or return None if it doesn't exist yet.
+
+        Supabase Storage doesn't consistently use HTTP 404 for a missing
+        object -- it can respond 400 with a JSON body like
+        `{"statusCode": "404", "error": "not_found", "code": "NoSuchKey"}`,
+        the real status embedded in the body rather than the transport
+        status. Both shapes mean "not found yet" here, not an error --
+        without this, the very first workbook creation always failed at
+        this "does one already exist?" check.
+        """
         response = httpx.get(self._object_url(path), headers=self._headers(), timeout=30)
         if response.status_code == 404:
             return None
+        if response.status_code == 400:
+            try:
+                body = response.json()
+            except ValueError:
+                body = {}
+            if body.get("error") == "not_found" or body.get("code") == "NoSuchKey":
+                return None
         if response.status_code >= 400:
             raise StorageError(
                 f"Supabase Storage download of '{path}' failed: "

@@ -1,4 +1,10 @@
-from app.schemas.admin_report import MaterialUsage, MonthlyAdminReport, TopCustomer
+from app.schemas.admin_report import (
+    DashboardReport,
+    MaterialUsage,
+    MonthlyAdminReport,
+    QuotationSummary,
+    TopCustomer,
+)
 from app.schemas.design import DesignCreate, DesignRead
 from app.schemas.laser_cutting_rate import (
     LaserCuttingRateHistoryRead,
@@ -11,10 +17,17 @@ from app.schemas.material import (
     MaterialRateUpdate,
     MaterialRead,
 )
-from app.schemas.quotation import QuotationCreate, QuotationRead, QuotationSearchParams
+from app.schemas.quotation import (
+    QuotationCreateFlat,
+    QuotationFileAttach,
+    QuotationRead,
+    QuotationSearchParams,
+    QuotationUpdate,
+)
 from app.schemas.user import UserCreate, UserRead, UserUpdate
 
 __all__ = [
+    "DashboardReport",
     "DesignCreate",
     "DesignRead",
     "LaserCuttingRateHistoryRead",
@@ -26,9 +39,12 @@ __all__ = [
     "MaterialRead",
     "MaterialUsage",
     "MonthlyAdminReport",
-    "QuotationCreate",
+    "QuotationCreateFlat",
+    "QuotationFileAttach",
     "QuotationRead",
     "QuotationSearchParams",
+    "QuotationSummary",
+    "QuotationUpdate",
     "TopCustomer",
     "UserCreate",
     "UserRead",

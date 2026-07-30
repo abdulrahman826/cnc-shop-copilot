@@ -1,10 +1,10 @@
-"""Admin-only analytics endpoints (monthly revenue/profit/usage reports)."""
+"""Admin-only analytics endpoints (monthly revenue/profit/usage reports, dashboard)."""
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_db, require_admin
-from app.schemas.admin_report import MonthlyAdminReport
+from app.schemas.admin_report import DashboardReport, MonthlyAdminReport
 from app.services.admin_report_service import AdminReportService
 
 router = APIRouter(
@@ -19,3 +19,11 @@ def get_monthly_report(
     db: Session = Depends(get_db),
 ) -> MonthlyAdminReport:
     return AdminReportService(db).monthly_report(year, month)
+
+
+@router.get("/dashboard", response_model=DashboardReport)
+def get_dashboard(db: Session = Depends(get_db)) -> DashboardReport:
+    """Total/today's quotation counts, this month's revenue, most-used
+    material, and the 5 most recent quotations -- the `DASHBOARD` WhatsApp
+    command."""
+    return AdminReportService(db).dashboard()

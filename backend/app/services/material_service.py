@@ -43,6 +43,17 @@ class MaterialService:
         self.db.commit()
         return material
 
+    def update_rates_by_name(
+        self, name: str, payload: MaterialRateUpdate, actor: User
+    ) -> Material:
+        """Resolve a material by name (case-insensitive exact match, the shape a
+        WhatsApp `UPDATE RATE` command naturally supplies) and delegate to
+        `update_rates` so the history-writing logic isn't duplicated."""
+        material = self.materials.get_by_name_ci(name)
+        if material is None:
+            raise NotFoundException(f"Material '{name}' not found")
+        return self.update_rates(material.id, payload, actor)
+
     def update_rates(
         self, material_id: int, payload: MaterialRateUpdate, actor: User
     ) -> Material:

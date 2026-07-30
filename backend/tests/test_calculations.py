@@ -7,6 +7,13 @@ import pytest
 
 from app.db.models.laser_cutting_rate import LaserChargeMethod
 from app.services.laser_charge_calculators import calculate_laser_charge
+from app.services.quotation_calculations import (
+    calculate_effective_weight,
+    calculate_final_total,
+    calculate_material_cost,
+    calculate_profit,
+    calculate_subtotal,
+)
 from app.services.weight_estimation import estimate_weight_kg
 
 
@@ -73,3 +80,46 @@ def test_per_sheet_sums_quantity_across_designs() -> None:
 def test_unknown_charge_method_raises() -> None:
     with pytest.raises(ValueError):
         calculate_laser_charge("not_a_real_method", Decimal("1"), [])  # type: ignore[arg-type]
+
+
+# --- flat_v2 formula (app/services/quotation_calculations.py) ---
+
+
+def test_calculate_effective_weight_applies_waste_percent() -> None:
+    assert calculate_effective_weight(Decimal("10"), Decimal("10")) == Decimal("11.000")
+
+
+def test_calculate_effective_weight_zero_waste_is_net_weight() -> None:
+    assert calculate_effective_weight(Decimal("12.5"), Decimal("0")) == Decimal("12.500")
+
+
+def test_calculate_material_cost() -> None:
+    assert calculate_material_cost(Decimal("11.000"), Decimal("60")) == Decimal("660.00")
+
+
+def test_calculate_subtotal_sums_all_three_charges() -> None:
+    assert calculate_subtotal(Decimal("660.00"), Decimal("500"), Decimal("100")) == Decimal(
+        "1260.00"
+    )
+
+
+def test_calculate_profit_applies_margin_percent() -> None:
+    assert calculate_profit(Decimal("1260.00"), Decimal("20")) == Decimal("252.00")
+
+
+def test_calculate_final_total_adds_profit_to_subtotal() -> None:
+    assert calculate_final_total(Decimal("1260.00"), Decimal("252.00")) == Decimal("1512.00")
+
+
+def test_full_flat_v2_formula_chain_matches_hand_calculation() -> None:
+    effective_weight = calculate_effective_weight(Decimal("10"), Decimal("10"))
+    material_cost = calculate_material_cost(effective_weight, Decimal("60"))
+    subtotal = calculate_subtotal(material_cost, Decimal("500"), Decimal("100"))
+    profit = calculate_profit(subtotal, Decimal("20"))
+    final_total = calculate_final_total(subtotal, profit)
+
+    assert effective_weight == Decimal("11.000")
+    assert material_cost == Decimal("660.00")
+    assert subtotal == Decimal("1260.00")
+    assert profit == Decimal("252.00")
+    assert final_total == Decimal("1512.00")

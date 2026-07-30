@@ -54,6 +54,19 @@ def update_material_rates(
     return MaterialService(db).update_rates(material_id, payload, actor)
 
 
+@router.patch("/by-name/{name}/rates", response_model=MaterialRead)
+def update_material_rates_by_name(
+    name: str,
+    payload: MaterialRateUpdate,
+    db: Session = Depends(get_db),
+    actor: User = Depends(get_current_user),
+) -> MaterialRead:
+    """Resolve by name (case-insensitive exact match) -- the shape a WhatsApp
+    `UPDATE RATE` command naturally supplies, without the employee needing to
+    know the material's numeric id."""
+    return MaterialService(db).update_rates_by_name(name, payload, actor)
+
+
 @router.get(
     "/{material_id}/price-history",
     response_model=list[MaterialPriceHistoryRead],

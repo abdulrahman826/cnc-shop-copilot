@@ -5,6 +5,6 @@ alembic==1.14.0
 psycopg[binary]==3.2.3
 pydantic==2.10.4
 pydantic-settings==2.7.0
-
-# Phase 7 will add:
-# reportlab
+httpx==0.28.1
+reportlab==4.2.5
+openpyxl==3.1.5

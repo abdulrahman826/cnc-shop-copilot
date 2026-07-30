@@ -63,6 +63,21 @@ class Settings(BaseSettings):
     vision_api_provider: str = ""
     vision_api_key: str = ""
 
+    # --- Supabase Storage (system-generated artifacts: Excel workbook, PDFs) ---
+    # Distinct from n8n's own Supabase Storage credential, which handles
+    # employee-uploaded design files/images directly -- this backend only
+    # ever writes files it generates itself.
+    supabase_url: str = Field(
+        default="", description="e.g. https://<project-ref>.supabase.co"
+    )
+    supabase_service_role_key: str = Field(
+        default="", description="Supabase service-role secret key, used for Storage writes."
+    )
+    supabase_quotations_bucket: str = Field(
+        default="quotations",
+        description="Public bucket storing Quotations/{quotation_number}/... files.",
+    )
+
     @property
     def cors_origins_list(self) -> list[str]:
         """CORS origins as a clean list, splitting the comma-separated env value."""

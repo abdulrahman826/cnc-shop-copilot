@@ -1,4 +1,4 @@
-"""Admin monthly report tests."""
+"""Admin monthly report + dashboard tests."""
 
 from datetime import date
 
@@ -17,12 +17,8 @@ def _seed_users(db_session: Session) -> None:
     db_session.commit()
 
 
-def test_monthly_report_aggregates_revenue_profit_and_usage(
-    api_client: TestClient, db_session: Session
-) -> None:
-    _seed_users(db_session)
-
-    material_response = api_client.post(
+def _seed_material(api_client: TestClient) -> None:
+    response = api_client.post(
         "/api/v1/materials",
         json={
             "name": "Mild Steel",
@@ -33,35 +29,34 @@ def test_monthly_report_aggregates_revenue_profit_and_usage(
         },
         headers={"X-Employee-Phone": ADMIN_PHONE},
     )
-    assert material_response.status_code == 201
+    assert response.status_code == 201
 
-    rate_response = api_client.patch(
-        "/api/v1/laser-cutting-rates/flat_per_job",
-        json={"rate_value": "500.00"},
-        headers={"X-Employee-Phone": EMPLOYEE_PHONE},
-    )
-    assert rate_response.status_code == 200
 
-    quotation_response = api_client.post(
-        "/api/v1/quotations",
-        json={
-            "customer_name": "Acme Fabricators",
-            "laser_charge_method": "flat_per_job",
-            "designs": [
-                {
-                    "material_name": "Mild Steel",
-                    "uploaded_file_url": "https://example.com/d1.dxf",
-                    "thickness": "3",
-                    "length": "1000",
-                    "width": "500",
-                    "quantity": 1,
-                }
-            ],
-        },
-        headers={"X-Employee-Phone": EMPLOYEE_PHONE},
+def _create_quotation(api_client: TestClient, **overrides) -> dict:
+    payload = {
+        "customer_name": "Acme Fabricators",
+        "material_name": "Mild Steel",
+        "thickness": "3",
+        "net_weight": "10",
+        "waste_percent": "0",
+        "laser_charges": "500",
+    }
+    payload.update(overrides)
+    response = api_client.post(
+        "/api/v1/quotations", json=payload, headers={"X-Employee-Phone": EMPLOYEE_PHONE}
     )
-    assert quotation_response.status_code == 201
-    final_total = quotation_response.json()["final_total"]
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_monthly_report_aggregates_revenue_profit_and_usage(
+    api_client: TestClient, db_session: Session
+) -> None:
+    _seed_users(db_session)
+    _seed_material(api_client)
+
+    quotation = _create_quotation(api_client)
+    final_total = quotation["final_total"]
 
     today = date.today()
     report_response = api_client.get(
@@ -77,6 +72,36 @@ def test_monthly_report_aggregates_revenue_profit_and_usage(
     assert report["most_used_material"] == "Mild Steel"
     assert report["material_usage"][0]["material_name"] == "Mild Steel"
     assert report["top_customers"][0]["customer_name"] == "Acme Fabricators"
-    # profit = revenue - (estimated_weight * purchase_rate); must be less than revenue
-    # since purchase_rate (60) < selling_rate (75) and there's also the laser charge margin
-    assert float(report["monthly_estimated_profit"]) < float(final_total)
+    # flat_v2 profit is the actual quoted profit_amount, not an estimate
+    assert report["monthly_estimated_profit"] == quotation["profit_amount"]
+
+
+def test_dashboard_aggregates_totals_and_recent_quotations(
+    api_client: TestClient, db_session: Session
+) -> None:
+    _seed_users(db_session)
+    _seed_material(api_client)
+
+    first = _create_quotation(api_client, customer_name="Acme Fabricators")
+    second = _create_quotation(api_client, customer_name="Beta Works")
+
+    response = api_client.get(
+        "/api/v1/admin/reports/dashboard", headers={"X-Employee-Phone": ADMIN_PHONE}
+    )
+    assert response.status_code == 200
+    dashboard = response.json()
+
+    assert dashboard["total_quotations"] == 2
+    assert dashboard["today_quotations"] == 2
+    assert dashboard["most_used_material"] == "Mild Steel"
+    assert len(dashboard["recent_quotations"]) == 2
+    recent_numbers = {q["quotation_number"] for q in dashboard["recent_quotations"]}
+    assert recent_numbers == {first["quotation_number"], second["quotation_number"]}
+
+
+def test_dashboard_requires_admin(api_client: TestClient, db_session: Session) -> None:
+    _seed_users(db_session)
+    response = api_client.get(
+        "/api/v1/admin/reports/dashboard", headers={"X-Employee-Phone": EMPLOYEE_PHONE}
+    )
+    assert response.status_code == 403

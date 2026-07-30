@@ -1,5 +1,12 @@
 """Laser cutting rate endpoints.
 
+LEGACY -- superseded by flat manual entry for `pricing_model == "flat_v2"`
+quotations, which take a "Laser Charges" number directly in the WhatsApp
+template rather than looking up a per-method rate here. Left in place
+(not removed) so the 3 pre-existing `legacy_v1` quotations' method-based
+history/rates remain readable; nothing in the current creation flow calls
+this anymore.
+
 Open to any employee, matching the shop's requirement that laser cutting
 charges be configurable by employees. `PATCH /{charge_method}` both
 creates the rate on first use and updates it thereafter (see

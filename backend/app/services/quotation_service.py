@@ -1,28 +1,39 @@
-"""Quotation service: the core "create a quotation" orchestration.
+"""Quotation service: flat-formula (`pricing_model == "flat_v2"`) orchestration.
 
-This is the one place weight and cost calculations happen, and they are
-plain deterministic Python -- see app/services/weight_estimation.py and
-app/services/laser_charge_calculators.py. No AI is involved in arithmetic
-anywhere in this file.
+Every calculation here is plain deterministic Python -- see
+app/services/quotation_calculations.py. No AI is involved anywhere in this
+file. The older geometry-based creation path (`pricing_model ==
+"legacy_v1"`) has been retired along with the AI Agent that used to
+collect its input conversationally; `get_by_number`/`search` still read
+those 3 pre-existing rows correctly, but nothing creates new ones anymore.
 """
 
-from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+import logging
 
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import NotFoundException
-from app.db.models.design import Design
+from app.core.exceptions import NotFoundException, ValidationException
 from app.db.models.quotation import Quotation
 from app.db.models.user import User
-from app.repositories.laser_cutting_rate_repository import LaserCuttingRateRepository
 from app.repositories.material_repository import MaterialRepository
 from app.repositories.quotation_repository import QuotationRepository
-from app.schemas.quotation import QuotationCreate, QuotationSearchParams
-from app.services.laser_charge_calculators import calculate_laser_charge
-from app.services.weight_estimation import estimate_weight_kg
+from app.schemas.quotation import (
+    QuotationCreateFlat,
+    QuotationFileAttach,
+    QuotationSearchParams,
+    QuotationUpdate,
+)
+from app.services.excel_export_service import ExcelExportService
+from app.services.pdf_service import PdfService
+from app.services.quotation_calculations import (
+    calculate_effective_weight,
+    calculate_final_total,
+    calculate_material_cost,
+    calculate_profit,
+    calculate_subtotal,
+)
 
-_MONEY_QUANTIZE = Decimal("0.01")
+logger = logging.getLogger(__name__)
 
 
 class QuotationService:
@@ -30,82 +41,196 @@ class QuotationService:
         self.db = db
         self.quotations = QuotationRepository(db)
         self.materials = MaterialRepository(db)
-        self.laser_rates = LaserCuttingRateRepository(db)
+        self.excel = ExcelExportService()
+        self.pdf = PdfService()
 
-    def _generate_quotation_number(self, year: int) -> str:
-        sequence = self.quotations.count_for_year(year) + 1
-        return f"Q-{year}-{sequence:04d}"
+    def _generate_v2_quotation_number(self) -> str:
+        sequence = self.quotations.max_v2_sequence() + 1
+        return f"Q{sequence:04d}"
 
-    def create_quotation(self, payload: QuotationCreate, actor: User) -> Quotation:
-        laser_rate = self.laser_rates.get_by_method(payload.laser_charge_method)
-        if laser_rate is None:
-            raise NotFoundException(
-                f"No laser cutting rate configured for method "
-                f"'{payload.laser_charge_method.value}'. An employee must set one via "
-                "PATCH /api/v1/laser-cutting-rates/{method} first."
+    def _sync_excel_and_pdf(
+        self, quotation: Quotation, *, log_level: int = logging.WARNING
+    ) -> None:
+        """Best-effort: a Supabase Storage outage must never block the caller."""
+        self.excel.append_or_update_quotation_row(quotation)
+        try:
+            self.pdf.generate(quotation)
+        except Exception:
+            logger.log(
+                log_level,
+                "Failed to (re)generate PDF for quotation %s",
+                quotation.quotation_number,
+                exc_info=True,
             )
+        self.db.commit()
 
-        year = date.today().year
+    def create_quotation_v2(self, payload: QuotationCreateFlat, actor: User) -> Quotation:
+        material = self.materials.get_by_name_ci(payload.material_name)
+        if material is None:
+            raise NotFoundException(f"Material '{payload.material_name}' not found")
+
+        material_rate = payload.rate if payload.rate is not None else material.selling_rate
+        profit_margin = payload.margin if payload.margin is not None else material.profit_margin
+
+        effective_weight = calculate_effective_weight(payload.net_weight, payload.waste_percent)
+        material_cost = calculate_material_cost(effective_weight, material_rate)
+        subtotal = calculate_subtotal(material_cost, payload.laser_charges, payload.other_charges)
+        profit_amount = calculate_profit(subtotal, profit_margin)
+        final_total = calculate_final_total(subtotal, profit_amount)
+
         quotation = Quotation(
-            quotation_number=self._generate_quotation_number(year),
+            quotation_number=self._generate_v2_quotation_number(),
+            pricing_model="flat_v2",
             customer_name=payload.customer_name,
+            customer_phone=payload.customer_phone,
             employee=actor,
-            laser_charge_method=payload.laser_charge_method,
-            laser_rate_value=laser_rate.rate_value,
+            material_id=material.id,
+            thickness=payload.thickness,
+            net_weight=payload.net_weight,
+            waste_percent=payload.waste_percent,
+            effective_weight=effective_weight,
+            material_rate=material_rate,
+            material_cost=material_cost,
+            laser_charge_total=payload.laser_charges,
+            other_charges=payload.other_charges,
+            subtotal=subtotal,
+            profit_margin=profit_margin,
+            profit_amount=profit_amount,
+            quantity=payload.quantity,
+            remarks=payload.remarks,
+            final_total=final_total,
         )
-        # Add the quotation to the session immediately: each material lookup
-        # below can trigger autoflush, and flushing a quotation that's only
-        # reachable via User.quotations' backref (not yet added itself)
-        # produces a spurious "not in session" warning.
         self.quotations.create(quotation)
+        self.db.commit()
+        self.db.refresh(quotation)
 
-        designs: list[Design] = []
-        for design_input in payload.designs:
-            material = self.materials.get_by_name(design_input.material_name)
-            if material is None:
-                raise NotFoundException(f"Material '{design_input.material_name}' not found")
+        self._sync_excel_and_pdf(quotation)
+        return quotation
 
-            estimated_weight = estimate_weight_kg(
-                length_mm=design_input.length,
-                width_mm=design_input.width,
-                thickness_mm=design_input.thickness,
-                material_density_g_per_cm3=material.density,
-                metal_area_ratio=design_input.metal_area_ratio,
-            )
-            material_cost = (estimated_weight * material.selling_rate).quantize(
-                _MONEY_QUANTIZE, rounding=ROUND_HALF_UP
-            )
-
-            design = Design(
-                # material_id (not material=material) deliberately -- assigning the
-                # object reference would append this pending Design into the
-                # already-persistent Material.designs collection, which SQLAlchemy
-                # warns about until this Design is itself added to the session.
-                material_id=material.id,
-                uploaded_file_url=design_input.uploaded_file_url,
-                thickness=design_input.thickness,
-                length=design_input.length,
-                width=design_input.width,
-                quantity=design_input.quantity,
-                estimated_weight=estimated_weight,
-                material_rate=material.selling_rate,
-                material_purchase_rate=material.purchase_rate,
-                material_cost=material_cost,
-            )
-            designs.append(design)
-            quotation.designs.append(design)
-
-        laser_charge_total = calculate_laser_charge(
-            payload.laser_charge_method, laser_rate.rate_value, designs
-        )
-        quotation.laser_charge_total = laser_charge_total
-        quotation.final_total = (
-            sum((d.material_cost for d in designs), Decimal("0")) + laser_charge_total
-        )
-
+    def attach_files(self, quotation_number: str, payload: QuotationFileAttach) -> Quotation:
+        """Save file URL(s) resolved by n8n after an ATTACH command. Only fields
+        explicitly provided are touched -- never clears the sibling file field."""
+        quotation = self.get_by_number(quotation_number)
+        if payload.design_file_url is not None:
+            quotation.design_file_url = payload.design_file_url
+        if payload.image_url is not None:
+            quotation.image_url = payload.image_url
         self.db.commit()
         self.db.refresh(quotation)
         return quotation
+
+    def update_quotation(
+        self, quotation_number: str, payload: QuotationUpdate, actor: User
+    ) -> Quotation:
+        quotation = self.get_by_number(quotation_number)
+        if quotation.pricing_model != "flat_v2":
+            raise ValidationException(
+                f"Quotation '{quotation_number}' is an old-format quotation and can't be edited."
+            )
+
+        if payload.customer_name is not None:
+            quotation.customer_name = payload.customer_name
+        if payload.customer_phone is not None:
+            quotation.customer_phone = payload.customer_phone
+        if payload.remarks is not None:
+            quotation.remarks = payload.remarks
+        if payload.quantity is not None:
+            quotation.quantity = payload.quantity
+        if payload.thickness is not None:
+            quotation.thickness = payload.thickness
+        if payload.net_weight is not None:
+            quotation.net_weight = payload.net_weight
+        if payload.waste_percent is not None:
+            quotation.waste_percent = payload.waste_percent
+        if payload.laser_charges is not None:
+            quotation.laser_charge_total = payload.laser_charges
+        if payload.other_charges is not None:
+            quotation.other_charges = payload.other_charges
+
+        material_changed = False
+        if payload.material_name is not None:
+            material = self.materials.get_by_name_ci(payload.material_name)
+            if material is None:
+                raise NotFoundException(f"Material '{payload.material_name}' not found")
+            quotation.material_id = material.id
+            quotation.material = material
+            material_changed = True
+
+        # An explicit override always wins; otherwise only re-resolve from the
+        # (possibly just-changed) Material -- an unrelated field edit must not
+        # silently reset a rate/margin the employee deliberately overrode earlier.
+        if payload.rate is not None:
+            quotation.material_rate = payload.rate
+        elif material_changed:
+            quotation.material_rate = quotation.material.selling_rate
+
+        if payload.margin is not None:
+            quotation.profit_margin = payload.margin
+        elif material_changed:
+            quotation.profit_margin = quotation.material.profit_margin
+
+        quotation.effective_weight = calculate_effective_weight(
+            quotation.net_weight, quotation.waste_percent
+        )
+        quotation.material_cost = calculate_material_cost(
+            quotation.effective_weight, quotation.material_rate
+        )
+        quotation.subtotal = calculate_subtotal(
+            quotation.material_cost, quotation.laser_charge_total, quotation.other_charges
+        )
+        quotation.profit_amount = calculate_profit(quotation.subtotal, quotation.profit_margin)
+        quotation.final_total = calculate_final_total(quotation.subtotal, quotation.profit_amount)
+
+        self.db.commit()
+        self.db.refresh(quotation)
+
+        # An edit changing the numbers but leaving a stale PDF at the same URL
+        # would be misleading, so a regeneration failure here is logged loudly
+        # (still non-blocking) rather than at the quieter create/duplicate level.
+        self._sync_excel_and_pdf(quotation, log_level=logging.ERROR)
+        return quotation
+
+    def duplicate_quotation(self, quotation_number: str, actor: User) -> Quotation:
+        source = self.get_by_number(quotation_number)
+        if source.pricing_model != "flat_v2":
+            raise ValidationException(
+                f"Quotation '{quotation_number}' is an old-format quotation "
+                "and can't be duplicated."
+            )
+
+        duplicate = Quotation(
+            quotation_number=self._generate_v2_quotation_number(),
+            pricing_model="flat_v2",
+            customer_name=source.customer_name,
+            customer_phone=source.customer_phone,
+            employee=actor,
+            material_id=source.material_id,
+            thickness=source.thickness,
+            net_weight=source.net_weight,
+            waste_percent=source.waste_percent,
+            effective_weight=source.effective_weight,
+            material_rate=source.material_rate,
+            material_cost=source.material_cost,
+            laser_charge_total=source.laser_charge_total,
+            other_charges=source.other_charges,
+            subtotal=source.subtotal,
+            profit_margin=source.profit_margin,
+            profit_amount=source.profit_amount,
+            quantity=source.quantity,
+            remarks=source.remarks,
+            final_total=source.final_total,
+            # design_file_url/image_url/pdf_url intentionally left unset --
+            # a duplicate is a fresh job, never delete-uploaded-files applies
+            # here since there's nothing to reuse (never delete uploaded
+            # files automatically, but never fabricate ownership of them
+            # either).
+        )
+        self.quotations.create(duplicate)
+        self.db.commit()
+        self.db.refresh(duplicate)
+
+        self._sync_excel_and_pdf(duplicate)
+        return duplicate
 
     def get_by_number(self, quotation_number: str) -> Quotation:
         quotation = self.quotations.get_by_quotation_number(quotation_number)
@@ -116,7 +241,9 @@ class QuotationService:
     def search(self, params: QuotationSearchParams) -> list[Quotation]:
         return self.quotations.search(
             customer_name=params.customer_name,
+            customer_phone=params.customer_phone,
             quotation_number=params.quotation_number,
+            material_name=params.material_name,
             date_from=params.date_from,
             date_to=params.date_to,
         )

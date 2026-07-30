@@ -1,5 +1,6 @@
 """Admin report schemas."""
 
+from datetime import datetime
 from decimal import Decimal
 
 from pydantic import BaseModel
@@ -29,3 +30,18 @@ class MonthlyAdminReport(BaseModel):
     most_used_material: str | None
     material_usage: list[MaterialUsage]
     top_customers: list[TopCustomer]
+
+
+class QuotationSummary(BaseModel):
+    quotation_number: str
+    customer_name: str
+    final_total: Decimal
+    created_at: datetime
+
+
+class DashboardReport(BaseModel):
+    total_quotations: int
+    today_quotations: int
+    monthly_revenue: Decimal
+    most_used_material: str | None
+    recent_quotations: list[QuotationSummary]

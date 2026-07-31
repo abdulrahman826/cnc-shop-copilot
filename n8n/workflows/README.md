@@ -31,38 +31,76 @@ remains safe to keep separate since it has no trigger at all.
 
 ## WhatsApp command syntax
 
-Employees send one message per action -- first line is a command
-keyword, remaining lines are `Label: value` pairs (label matching is
-case-insensitive and tolerates minor variants, e.g. `Waste%`/`Waste %`/
-`Waste`). There is no weight field to fill in -- weight is derived
-automatically from dimensions and the material's density:
+`NEW QUOTATION` and `ESTIMATE` now start a **guided, one-question-at-a-time
+conversation** (see "Guided conversational flow" below) instead of a
+single multi-field message. Every other command is still one message per
+action -- first line is a command keyword, remaining lines are `Label:
+value` pairs (label matching is case-insensitive and tolerates minor
+variants, e.g. `Waste%`/`Waste %`/`Waste`). There is no weight field to
+fill in anywhere -- weight is always derived automatically from dimensions
+and the material's density.
+
+### Guided conversational flow (`NEW QUOTATION` / `ESTIMATE`)
+
+Sending `NEW QUOTATION` asks one field at a time, in this order: Customer
+Name, Material, Length (e.g. `5 ft` or `60 in` -- bare numbers default to
+feet), Width, Thickness (mm), Quantity, Waste% (0-100). `ESTIMATE` (a
+lighter sibling, for a quick weight/price check with no side effects) asks
+only Material, Length, Width, Thickness, Waste% -- no Customer Name, no
+Quantity, and it never creates a quotation, Excel row, or PDF.
+
+After the last field, the assistant asks:
 
 ```
-NEW QUOTATION
-Customer: ABC Ltd
-Phone: 9876543210
-Material: Mild Steel
-Length: 5 ft         (bare numbers default to feet; also accepts in/inches/"/')
-Width: 4 ft
-Thickness: 3
-Quantity: 10
-Waste%: 8
-Original Sheet Weight: 8.2  (optional, reference only -- never used in any calculation)
-Remarks: urgent job (optional)
+Would you like to round up the base cost? (Yes/No)
 ```
 
-The reply shows the computed Area/Volume/Weight-before-waste/Waste-weight/
-Final-estimated-weight/Original-sheet-cost/Break-even-cost-per-kg, and the
-quotation is created **unpriced** (no grand total, no PDF yet). Set the
-price with a follow-up message, using the quotation number from that reply:
+Yes prompts `By how much per kg?` for a flat amount added to the break-even
+cost per kg (see `docs/architecture.md`'s API table and the design spec for
+the backend side of this). No skips straight to the result. `NEW QUOTATION`
+then creates the quotation **unpriced** and asks:
 
 ```
-PRICE Q0007 45.5
+Enter Selling Price Per Kg
 ```
 
 This is always a manual, business-judgment number -- never an
-auto-computed margin. It sets the Final Quotation Amount/Profit and
-generates the first PDF.
+auto-computed margin. Once supplied, it sets the Final Quotation
+Amount/Profit, generates the first PDF, and asks:
+
+```
+Did you charge less or more than this amount?
+Reply: Same / More / Less / Not yet
+```
+
+`Same` records the actual amount charged as exactly the Final Amount (zero
+difference); `More`/`Less` ask for the actual amount charged; `Not yet`
+skips it (still recordable later via the standalone `CHARGED` command
+below). Finally:
+
+```
+Would you like to upload the design image?
+Reply Yes or Skip
+```
+
+`Yes` waits for the very next image/document message (no caption needed)
+and attaches it via the existing media pipeline; `Skip` ends the
+conversation.
+
+At any point, `Back` undoes the most recently answered field and re-asks
+it, `Cancel` clears the in-progress conversation (mentioning the quotation
+number if one was already created but not yet priced), and `Restart`
+cancels then immediately re-asks the first field of the same mode. Pasting
+the entire old-style multi-line `NEW QUOTATION` message (keyword + all
+`Label: value` lines at once) still works -- it just pre-fills every
+recognized field and skips straight past questions that are already
+answered.
+
+Conversation memory lives in the `whatsapp_conversation_state` n8n Data
+Table (one row per employee phone, cleared when idle) -- see
+[`../../docs/N8N_WORKFLOWS.md`](../../docs/N8N_WORKFLOWS.md#conversation-state-data-table)
+for its columns and why it's needed. Full rationale and exact reply-text
+templates: [`../../docs/superpowers/specs/2026-07-31-conversational-whatsapp-assistant-design.md`](../../docs/superpowers/specs/2026-07-31-conversational-whatsapp-assistant-design.md).
 
 Then, as a **separate follow-up message** with the design file attached
 (image or document) and this as its caption:
@@ -71,7 +109,13 @@ Then, as a **separate follow-up message** with the design file attached
 ATTACH Q0007
 ```
 
-Other commands:
+### Legacy one-shot commands (unchanged)
+
+`SEARCH`/`UPDATE RATE`/`EDIT`/`DUPLICATE`/`DASHBOARD`/`GET PDF/DXF/IMAGE`/
+standalone `ATTACH` -- and even the old one-shot multi-line `NEW
+QUOTATION`/`PRICE <number> <price>`/`CHARGED <number> [amount]` syntax --
+all still work exactly as before, and are only reachable when no guided
+conversation is active for that employee phone number:
 
 ```
 UPDATE RATE
@@ -118,10 +162,11 @@ until the quotation has been `PRICE`d.
 ## Architecture
 
 **`assistant.ts`**: WhatsApp Trigger -> "Is Incoming Message?" (Filter,
-drops Meta's delivery-status callbacks) -> "Parse Command" (Code node,
-plain JS, no AI) -> "Has Parse Error?" (IF) -> either a plain-text error
-reply, or "Route by Command" (Switch, 10 branches) -> one backend HTTP
-call per command -> "Format Reply" (Code node, plain JS) -> "Send
+drops Meta's delivery-status callbacks) -> "Get Conversation State" (Data
+Table) -> "Parse Command" (Code node, plain JS, stage-aware, no AI) ->
+"Has Parse Error?" (IF) -> either a plain-text error reply, or "Route by
+Command" (Switch, 16 branches) -> one backend HTTP call, or a Data Table
+save/clear, per command -> "Format Reply" (Code node, plain JS) -> "Send
 WhatsApp Reply". See [`../../docs/N8N_WORKFLOWS.md`](../../docs/N8N_WORKFLOWS.md)
 for the full node-by-node breakdown.
 
@@ -150,22 +195,26 @@ backend produces, not files an employee uploads.
 ## Current live status
 
 - **Backend**: deployed to Render at `https://cnc-shop-copilot.onrender.com`,
-  but **this dimension-based redesign's backend changes have not been
-  deployed there yet** (see `docs/TODO.md`). Every HTTP node's URL is
-  hardcoded to this address (n8n Cloud doesn't expose OS environment
-  variables). A prior formula-only redesign (typed Net Weight + Waste%)
-  *was* deployed and live-tested (`NEW QUOTATION` confirmed delivered over
-  real WhatsApp) -- this rebuild supersedes that formula.
-- **Database**: real Supabase Postgres project; this redesign's new
-  Alembic migration (`7a4d9e2f6c31_add_dimension_based_weight_fields`)
-  has **not yet been run against it** (only verified offline).
+  including the dimension-based redesign's fields and two-step price/
+  charged routes. **The conversational guided-flow redesign's backend
+  changes (`breakeven_buffer_amount`, `POST /quotations/estimate`) have
+  not been deployed there yet** (see `docs/TODO.md`) -- code-complete and
+  committed, deployment deliberately deferred until after this branch
+  merges. Every HTTP node's URL is hardcoded to this address (n8n Cloud
+  doesn't expose OS environment variables).
+- **Database**: real Supabase Postgres project; the dimension-based
+  redesign's Alembic migration (`7a4d9e2f6c31_add_dimension_based_weight_fields`)
+  has been run against it. The conversational guided-flow redesign needs
+  **no migration** -- both backend additions are columnless/in-memory.
 - **Admin user**: `Shaikh Abdul Rahman` (`919010100980`, `role=admin`) --
   used for `X-Employee-Phone` fields and as the Monthly Admin Report
   recipient.
 - **Meta App**: "CNC CoPilot", Phone Number ID `1267017623156387`,
   Business Account ID `1546233563577539`.
 - **Credential "Header Auth account"** (httpHeaderAuth): attached to all
-  9 backend `httpRequest` nodes in `assistant.ts`.
+  14 backend `httpRequest` nodes in the reworked `assistant.ts` source
+  (not yet pushed live -- the currently-published workflow has fewer,
+  matching its previous, non-conversational node set).
 - **Credential "WhatsApp account"** (`whatsAppApi`): attached to Get Media
   URL, Download Media, and Send WhatsApp Reply.
 - **Credential "WhatsApp OAuth account"** (`whatsAppTriggerApi`): attached
@@ -176,7 +225,9 @@ backend produces, not files an employee uploads.
 - **No Gemini/LLM credential exists anymore** in `assistant.ts`.
 - **`assistant.ts` is published/active** -- `tByLqeM4r0toaea9`, holding
   the single WhatsApp webhook now that the previous AI-Agent version is
-  archived.
+  archived. **The published version is still the dimension-based one**;
+  the conversational guided-flow rework in this repo's `assistant.ts` has
+  not yet been pushed via `update_workflow`/`publish_workflow`.
 - **Known WhatsApp quirk from earlier testing**: Meta sends delivery-status
   webhooks (`sent`/`delivered`/`read`) to the same trigger URL as actual
   incoming messages, with no `messages[0]` -- handled by the "Is Incoming
@@ -188,19 +239,23 @@ backend produces, not files an employee uploads.
 
 ## Setup still required
 
-1. **Deploy the updated backend to Render** (dimension-based fields,
-   two-step price/charged routes).
-2. **Run the new Alembic migration**
-   (`7a4d9e2f6c31_add_dimension_based_weight_fields`) against the live
-   Supabase database.
-3. **Update the live `assistant.ts` workflow in n8n** -- `validate_workflow`
-   then `update_workflow`/`create_workflow_from_code` to replace
-   `tByLqeM4r0toaea9`'s `new_quotation`/`edit` branches and add the new
-   `price`/`charged` cases.
-4. **Live-test every command** over real WhatsApp, especially `NEW
-   QUOTATION` with the new dimension fields, `PRICE`, and `CHARGED`
-   before/after pricing. See `docs/TODO.md` for the full checklist.
+1. **Deploy the conversational guided-flow redesign's backend changes to
+   Render** (`breakeven_buffer_amount` on create/edit, `POST
+   /quotations/estimate`) -- no migration needed.
+2. **Push the reworked `assistant.ts` to the live n8n workflow** --
+   `validate_workflow` then `update_workflow` (atomic ops, since the live
+   workflow holds the WhatsApp webhook) + `publish_workflow`, to add the
+   Data Table nodes, the conversation-aware `Parse Command`/`Format
+   Reply`, and the 6 new `Route by Command` cases.
+3. **Live-test the guided flow and every legacy command** over real
+   WhatsApp -- see `docs/TODO.md` for the full checklist (guided `NEW
+   QUOTATION`, `ESTIMATE`, `Back`/`Cancel`/`Restart`, material-not-found
+   recovery, the round-up buffer, the Same/More/Less charged question,
+   image upload, and every unchanged legacy command).
 
-(The Supabase `quotations` bucket, its `apikey` header, and the
-Supabase/env-var setup for Excel/PDF were already completed for the prior
-formula-only redesign and carry over unchanged.)
+All of the above is deliberately deferred until after this branch merges
+back to `main`. (The Supabase `quotations` bucket, its `apikey` header,
+the Supabase/env-var setup for Excel/PDF, and the dimension-based
+redesign's own deploy/migration were already completed in earlier work
+and carry over unchanged -- only its live-WhatsApp test remains open, see
+`docs/TODO.md`.)

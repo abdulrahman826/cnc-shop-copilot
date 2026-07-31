@@ -62,7 +62,49 @@ reprioritize as needed.
       correctly (unaffected by this redesign, but shares
       `admin_report_service.py`).
 
-## 3. Doc / housekeeping cleanup
+## 3. Deploy and live-test the conversational guided-flow redesign (code-complete, deploy/live-test deferred to after this branch merges)
+
+See [`PROJECT_STATE.md`](PROJECT_STATE.md#conversational-guided-flow-redesign-most-recent-major-change----code-complete-not-yet-deployed)
+and the design spec/plan for full context. All implementation tasks are
+committed and reviewed; nothing below has been started yet.
+
+- [ ] Deploy the updated backend to Render (`breakeven_buffer_amount` on
+      `POST/PATCH /quotations`, new `POST /quotations/estimate` route) --
+      no migration needed, both changes are columnless/in-memory.
+- [ ] Push the reworked `assistant.ts` to the live n8n workflow
+      (`tByLqeM4r0toaea9`) via `update_workflow` (atomic ops, since the
+      live workflow holds the WhatsApp webhook) + `publish_workflow`,
+      same process as the dimension-based redesign's deploy.
+- [ ] Confirm the `whatsapp_conversation_state` Data Table
+      (`9eX1YiC7AtBP1TpG`, project `hxdgcw7r12jxTIWn`) is reachable from
+      the published workflow (it already exists -- created ahead of this
+      implementation work).
+- [ ] Live-test the guided `NEW QUOTATION` flow end-to-end: each field
+      prompt in order, a deliberately invalid answer at each step (confirm
+      a clean re-ask, not a crash), `Back` (undo one field), `Cancel`
+      (confirm the row clears), `Restart`, and a material name that
+      doesn't exist (confirm it rolls back to re-ask Material).
+- [ ] Live-test the round-up buffer question (Yes -> amount -> applied to
+      Break-even Cost Per Kg only, never `material_cost`; No -> skipped)
+      on both `NEW QUOTATION` and `ESTIMATE`.
+- [ ] Live-test the Same/More/Less/Not yet charged question after pricing,
+      and confirm `Not yet` leaves the quotation recordable later via the
+      standalone `CHARGED <number> <amount>` command.
+- [ ] Live-test the image-upload question (Yes -> send an image with no
+      caption -> attached; Skip -> ends cleanly).
+- [ ] Live-test `ESTIMATE` mode end-to-end (Material -> Length -> Width ->
+      Thickness -> Waste% -> buffer question -> summary) and confirm
+      nothing is persisted (no quotation number, no Excel row, no PDF).
+- [ ] Confirm every legacy command/syntax still works unchanged over real
+      WhatsApp: `SEARCH`, `UPDATE RATE`, `EDIT`, `DUPLICATE`, `DASHBOARD`,
+      `GET PDF/DXF/IMAGE`, standalone `ATTACH`, and the old one-shot
+      multi-line `NEW QUOTATION`/`PRICE`/`CHARGED` syntax (including the
+      "paste everything at once" shortcut inside the guided flow).
+- [ ] Send an unrelated command (e.g. `SEARCH`) while a guided conversation
+      is active and confirm it's treated as an off-script answer, not
+      silently dropped or crashed.
+
+## 4. Doc / housekeeping cleanup
 - [ ] Confirm in n8n Cloud whether "Header Auth account"
       (`assistant.ts`) and "CNC Backend API Key" (`monthly-admin-report.ts`)
       are the same credential object or accidental duplicates; document
@@ -88,7 +130,7 @@ reprioritize as needed.
       open; the assistant currently runs on a temporary ~24h token that
       needs manual refreshing.
 
-## 4. Phase 8 -- Testing & CI
+## 5. Phase 8 -- Testing & CI
 - [ ] Add a CI pipeline (none exists yet -- no `.github/workflows/` or
       equivalent) that at minimum runs `pytest` and `ruff check` on push.
 - [ ] Consider a fixture-seeded local Postgres (docker-compose) test lane

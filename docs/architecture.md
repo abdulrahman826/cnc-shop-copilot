@@ -6,10 +6,13 @@
 WhatsApp -> n8n -> FastAPI -> PostgreSQL (Supabase)
 ```
 
-Employees interact with the assistant entirely through WhatsApp, sending one
-fixed-format message per action (see "WhatsApp command syntax" below) --
-**there is no AI/LLM anywhere in this flow**. n8n parses the message
-deterministically (plain string/regex logic in a Code node) and calls the
+Employees interact with the assistant entirely through WhatsApp. `NEW
+QUOTATION`/`ESTIMATE` now walk the employee through a guided,
+one-question-at-a-time conversation; every other action is still one
+fixed-format message (see "WhatsApp command syntax" below) --
+**there is no AI/LLM anywhere in either flow**. n8n parses each message
+deterministically (plain string/regex logic in a Code node, stage-aware via
+a small conversation-state machine for the guided flow) and calls the
 FastAPI backend, which persists data and runs every calculation. This is a
 deliberate redesign: an earlier version used a Gemini AI Agent to hold a
 free-form conversation, but per the user's explicit requirement, all AI/LLM
@@ -30,13 +33,15 @@ deterministic.
 |  assistant.ts (published, holds the WhatsApp webhook)           |
 |    WhatsApp Trigger                                             |
 |      -> Is Incoming Message? (filter delivery-status pings)     |
-|      -> Parse Command (Code node, plain JS -- no AI/LLM)        |
-|           extracts {command, args, parseError} from the         |
-|           message text or image/document caption                |
+|      -> Get Conversation State (Data Table, per employee phone) |
+|      -> Parse Command (Code node, plain JS, stage-aware --      |
+|           no AI/LLM) extracts {command, args, parseError} from   |
+|           the message text/caption + any in-progress state       |
 |      -> Has Parse Error? (IF)                                   |
 |           true  -> Format Error Reply -> Send WhatsApp Reply     |
-|           false -> Route by Command (Switch, 10 cases)          |
-|                      -> exactly one backend HTTP call            |
+|           false -> Route by Command (Switch, 16 cases)          |
+|                      -> exactly one backend HTTP call, or a       |
+|                         Data Table save/clear + reply             |
 |                      -> Format Reply (Code node, plain JS)       |
 |                      -> Send WhatsApp Reply                      |
 |                                                                  |
@@ -117,23 +122,87 @@ is done, for estimated-vs-actual tracking: omitting the amount means
 
 ## WhatsApp command syntax
 
-One message per action: first line is a command keyword, remaining lines
-are `Label: value` pairs, parsed deterministically in n8n's "Parse
-Command" Code node (see `n8n/workflows/assistant.ts` and
-[`N8N_WORKFLOWS.md`](N8N_WORKFLOWS.md) for the exact parsing logic).
+`NEW QUOTATION` and `ESTIMATE` now start a **guided, one-question-at-a-time
+conversation** instead of a single multi-field message -- see "Conversational
+guided flow" below. Every other command is still a single fixed-format
+message: first line is a command keyword, remaining lines are `Label: value`
+pairs, parsed deterministically in n8n's "Parse Command" Code node (see
+`n8n/workflows/assistant.ts` and [`N8N_WORKFLOWS.md`](N8N_WORKFLOWS.md) for
+the exact parsing logic). These legacy commands are unchanged and keep
+working exactly as documented below:
 
 | Command | Purpose |
 |---|---|
-| `NEW QUOTATION` | Create a quotation (Customer, Phone, Material, Length, Width, Thickness, Quantity, Waste%, optional Original Sheet Weight, Remarks). Weight/cost are derived automatically; the quotation is created **unpriced**. |
 | `ATTACH <number>` | Sent as an image/document's caption -- uploads the design file to `Quotations/{number}/...` and attaches it. Always a separate, follow-up message (never combined with `NEW QUOTATION`). |
 | `UPDATE RATE` | Update a material's stored density, purchase rate, and/or profit margin by name. |
 | `SEARCH` | Filter by customer name/phone, quotation number, material, and/or date range. |
 | `GET PDF` / `GET DXF` / `GET IMAGE <number>` | Fetch a quotation's PDF link (generating it on demand if missing), design file, or image. |
 | `EDIT <number>` | Partially update a quotation's fields; recomputes weight/cost (and the final amount too, if already priced). `flat_v2` only. |
-| `PRICE <number> <selling price per kg>` | The manual pricing step -- sets the one number that's always business judgment, computes the Final Quotation Amount/Profit, and generates the first PDF. |
-| `CHARGED <number> [amount]` | Records the actual amount invoiced (defaults to the Final Quotation Amount if omitted) and the difference. Rejected until priced. |
+| `PRICE <number> <selling price per kg>` | The manual pricing step -- sets the one number that's always business judgment, computes the Final Quotation Amount/Profit, and generates the first PDF. Still reachable as a one-shot command when no guided conversation is active; the guided flow (below) asks the same question conversationally instead. |
+| `CHARGED <number> [amount]` | Records the actual amount invoiced (defaults to the Final Quotation Amount if omitted) and the difference. Rejected until priced. Same note as `PRICE` -- still works standalone; the guided flow asks it as a Same/More/Less question instead. |
 | `DUPLICATE <number>` | Clone a quotation's commercial fields into a new quotation number. `flat_v2` only. |
 | `DASHBOARD` | Admin-only: total/today's quotation counts, this month's revenue, most-used material, recent quotations. |
+
+Pasting the entire old-style multi-line `NEW QUOTATION` message (keyword plus
+every `Label: value` line at once) still works inside the guided flow too --
+it just pre-fills every recognized field and skips straight past the
+questions that are already answered, so old muscle memory isn't broken.
+
+### Conversational guided flow (`NEW QUOTATION` / `ESTIMATE`)
+
+Sending `NEW QUOTATION` (or `ESTIMATE`, a lighter-weight sibling that never
+persists anything) starts a guided conversation: the assistant asks one
+field at a time and waits for a single-value reply before asking the next.
+
+- **`NEW QUOTATION` field order**: Customer Name -> Material -> Length ->
+  Width -> Thickness -> Quantity -> Waste%.
+- **`ESTIMATE` field order**: Material -> Length -> Width -> Thickness ->
+  Waste% (no Customer Name, no Quantity -- quantity only matters once a job
+  is priced, which `ESTIMATE` never does; nothing is saved -- no quotation
+  number, no database row, no Excel/PDF).
+
+After the last field in either mode, the assistant asks a round-up buffer
+question: **"Would you like to round up the base cost? (Yes/No)"** -- Yes
+prompts **"By how much per kg?"** for a flat per-kg amount added to the
+break-even cost (`breakeven_buffer_amount`, see "API layer" below); No
+skips straight to the result. `NEW QUOTATION` then creates the quotation (unpriced) and asks for
+the Selling Price Per Kg; `ESTIMATE` just shows the estimated final weight
+and break-even cost per kg and ends there.
+
+Once a `NEW QUOTATION` conversation is priced, the assistant asks a
+**Same/More/Less charged question** ("Did you charge less or more than this
+amount? Reply: Same / More / Less / Not yet") -- `Same` records the actual
+amount charged as exactly the Final Amount (zero difference); `More`/`Less`
+ask for the actual amount; `Not yet` skips it (still recordable later via the
+standalone `CHARGED` command). Finally it offers to attach the design image
+("Would you like to upload the design image? Reply Yes or Skip") -- `Yes`
+waits for the very next image/document message (no caption needed) and
+attaches it via the existing media pipeline; `Skip` ends the conversation.
+
+At any point in the guided flow, three keywords are recognized instead of a
+normal answer:
+
+- **`Back`** -- undoes the most recently answered field and re-asks it (acts
+  like `Cancel` if nothing has been answered yet).
+- **`Cancel`** -- clears the in-progress conversation. If a real quotation
+  was already created (unpriced), the reply mentions its number so it isn't
+  orphaned-feeling.
+- **`Restart`** -- cancels, then immediately re-asks the first field of the
+  same mode.
+
+If the material name doesn't match any stored material, the backend call
+404s and the conversation rolls back to re-ask Material with an error
+message, rather than crashing. Conversation memory (which question is
+pending, answers collected so far) lives in an n8n Data Table since n8n
+executions are stateless per webhook call -- see
+[`N8N_WORKFLOWS.md`](N8N_WORKFLOWS.md#conversation-state-data-table). Sending
+any other command mid-flow (e.g. `SEARCH`) is treated as an off-script
+answer to the pending question; the employee must `Back`/`Cancel`/`Restart`
+or finish first.
+
+See the design spec at
+[`superpowers/specs/2026-07-31-conversational-whatsapp-assistant-design.md`](superpowers/specs/2026-07-31-conversational-whatsapp-assistant-design.md)
+for the full rationale and exact reply-text templates.
 
 ## Two pricing models (`Quotation.pricing_model`)
 
@@ -220,9 +289,10 @@ happens. Every request needs:
 | `GET /materials/{id}/price-history`                        | admin only     | Listed under the spec's ADMIN REPORTS section. |
 | `GET /laser-cutting-rates`, `PATCH /{method}`, `GET /{method}/history` | any employee | `PATCH` both creates (first use) and updates a method's rate. |
 | `PATCH /materials/by-name/{name}/rates`                    | any employee   | Same as above, resolved by name (case-insensitive exact match) -- the shape the `UPDATE RATE` WhatsApp command naturally supplies. |
-| `POST /quotations`                                         | any employee   | Creates an **unpriced** `flat_v2` quotation -- runs the weight/cost pipeline, see below. |
+| `POST /quotations`                                         | any employee   | Creates an **unpriced** `flat_v2` quotation -- runs the weight/cost pipeline, see below. Accepts an optional `breakeven_buffer_amount` (flat ₹/kg added to `subtotal`/Break-even Cost Per Kg after the formula runs; never affects `material_cost` or `profit_amount`) -- the conversational guided flow's round-up buffer question. |
+| `POST /quotations/estimate`                                | any employee   | Stateless "just show me the weight and price" calculator for the conversational assistant's `ESTIMATE` mode -- reuses the exact same formula/material lookup as quotation creation (including the optional `breakeven_buffer_amount`), but never writes to the database, Excel, or PDF, and consumes no quotation number. |
 | `GET /quotations`, `GET /quotations/{quotation_number}`     | any employee   | Search by customer name/phone, quotation number, material, and/or date range. |
-| `PATCH /quotations/{quotation_number}`                     | any employee   | Partial edit of a `flat_v2` quotation; recomputes weight/cost (and the final amount, if already priced). Rejects `legacy_v1` rows (422). |
+| `PATCH /quotations/{quotation_number}`                     | any employee   | Partial edit of a `flat_v2` quotation; recomputes weight/cost (and the final amount, if already priced). Also accepts the optional `breakeven_buffer_amount` described above. Rejects `legacy_v1` rows (422). |
 | `PATCH /quotations/{quotation_number}/price`               | any employee   | The `PRICE` command -- sets `selling_price_per_kg`, computes `final_total`/`profit_amount`, generates the first PDF. Rejects `legacy_v1` rows (422). |
 | `PATCH /quotations/{quotation_number}/charged`             | any employee   | The `CHARGED` command -- records `actual_amount_charged`/`amount_difference`. Rejects unpriced or `legacy_v1` quotations (422). |
 | `PATCH /quotations/{quotation_number}/files`               | any employee   | Attaches `design_file_url`/`image_url` after an `ATTACH` command -- never clears the sibling field. |
@@ -230,6 +300,14 @@ happens. Every request needs:
 | `POST /quotations/{quotation_number}/pdf`                  | any employee   | Generates (or regenerates) the quotation PDF via ReportLab, uploads to Supabase Storage, sets `pdf_url`. |
 | `GET /admin/reports/monthly?year=&month=`                  | admin only     | Revenue, estimated profit, total quotations/jobs, material usage, top customers. |
 | `GET /admin/reports/dashboard`                             | admin only     | Total/today's quotation counts, this month's revenue, most-used material, 5 most recent quotations -- the `DASHBOARD` WhatsApp command. |
+
+`POST /quotations/estimate` and the `breakeven_buffer_amount` field are the
+only two backend additions made for the conversational guided-flow redesign
+(everything else needed lives in n8n) -- see the design spec at
+[`superpowers/specs/2026-07-31-conversational-whatsapp-assistant-design.md`](superpowers/specs/2026-07-31-conversational-whatsapp-assistant-design.md)
+for the full rationale, including why the buffer is a flat per-kg amount
+(not a percentage) and why it's applied only to `subtotal`, never to
+`material_cost` or `profit_amount`.
 
 **Quotation creation** (`QuotationService.create_quotation_v2`) is plain
 deterministic Python (see `app/services/quotation_calculations.py` for the

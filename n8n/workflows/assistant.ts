@@ -1065,15 +1065,7 @@ function money(value) {
 
 let output;
 
-if (command === 'new_quotation') {
-  output = \`Quotation created!\\nNumber: \${result.quotation_number}\\nMaterial: \${result.material_name}\\n\` +
-    \`Area: \${result.area_m2} m2\\nVolume: \${result.volume_m3} m3\\n\` +
-    \`Estimated Weight Before Waste: \${result.net_weight} kg\\nWaste Weight: \${result.waste_weight} kg\\n\` +
-    \`Final Estimated Weight: \${result.effective_weight} kg\\nOriginal Sheet Cost: \${money(result.material_cost)}\\n\` +
-    \`Break-even Cost Per Kg: \${money(result.subtotal)}\\n\\n\` +
-    \`Send "PRICE \${result.quotation_number} <selling price per kg>" to price this job. \` +
-    \`If you have a design file, send it now with "ATTACH \${result.quotation_number}" as its caption.\`;
-} else if (command === 'attach') {
+if (command === 'attach') {
   output = \`Got it -- file attached to \${args.quotationNumber}.\`;
 } else if (command === 'update_rate') {
   output = \`Updated \${result.name}: density \${result.density} g/cm3, purchase rate is now \${money(result.purchase_rate)}, margin \${money(result.profit_margin)}%.\`;
@@ -1097,10 +1089,10 @@ if (command === 'new_quotation') {
     ? \`Updated \${result.quotation_number}. New grand total: \${money(result.final_total)}.\`
     : \`Updated \${result.quotation_number}. Break-even cost per kg: \${money(result.subtotal)}. \` +
       \`Send "PRICE \${result.quotation_number} <price>" to price it.\`;
-} else if (command === 'price') {
+} else if (command === 'price' || command === 'set_price_from_conversation') {
   output = \`Priced \${result.quotation_number} at \${money(result.selling_price_per_kg)}/kg.\\n\` +
     \`Final Quotation Amount: \${money(result.final_total)}\\nProfit: \${money(result.profit_amount)}\`;
-} else if (command === 'charged') {
+} else if (command === 'charged' || command === 'record_charged') {
   output = \`Recorded actual amount charged for \${result.quotation_number}: \${money(result.actual_amount_charged)} \` +
     \`(difference: \${money(result.amount_difference)}).\`;
 } else if (command === 'duplicate') {
@@ -1113,6 +1105,29 @@ if (command === 'new_quotation') {
   ).join('\\n');
   output = \`Total quotations: \${result.total_quotations}\\nToday: \${result.today_quotations}\\n\` +
     \`This month's revenue: \${money(result.monthly_revenue)}\\nMost used material: \${result.most_used_material || 'N/A'}\\n\\nRecent:\\n\${recent}\`;
+} else if (command === 'create_quotation_from_conversation') {
+  if (result.detail) {
+    // Material not found -- the state machine already rolled back to
+    // re-ask Material; this just relays why.
+    output = \`\${result.detail}. Please enter the Material.\`;
+  } else {
+    output = \`✅ Quotation Created\\nNumber: \${result.quotation_number}\\nMaterial: \${result.material_name}\\n\` +
+      \`Estimated Weight Before Waste: \${result.net_weight} kg\\n\` +
+      \`Waste (\${result.waste_percent}%): \${result.waste_weight} kg\\n\` +
+      \`Final Estimated Weight: \${result.effective_weight} kg\\n\` +
+      \`Original Sheet Cost: \${money(result.material_cost)}\\n\` +
+      \`Break-even Cost Per Kg: \${money(result.subtotal)}\\n\\n\` +
+      \`Enter Selling Price Per Kg\`;
+  }
+} else if (command === 'estimate_from_conversation') {
+  output = result.detail
+    ? \`\${result.detail}. Please enter the Material.\`
+    : \`Estimated Final Weight: \${result.effective_weight} kg\\n\` +
+      \`Estimated Break-even Cost Per Kg: \${money(result.breakeven_cost_per_kg)}\`;
+} else if (command === 'attach_from_conversation') {
+  output = 'Saved! ✅';
+} else if (command === 'conversation_save_and_reply' || command === 'conversation_clear_and_reply') {
+  output = args.replyText;
 } else {
   output = 'Done.';
 }

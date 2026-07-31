@@ -635,7 +635,6 @@ const routeByCommand = switchCase({
     parameters: {
       rules: {
         values: [
-          { outputKey: 'new_quotation', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'new_quotation' }] } },
           { outputKey: 'attach', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'attach' }] } },
           { outputKey: 'update_rate', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'update_rate' }] } },
           { outputKey: 'search', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'search' }] } },
@@ -644,7 +643,14 @@ const routeByCommand = switchCase({
           { outputKey: 'price', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'price' }] } },
           { outputKey: 'charged', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'charged' }] } },
           { outputKey: 'duplicate', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'duplicate' }] } },
-          { outputKey: 'dashboard', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'dashboard' }] } }
+          { outputKey: 'dashboard', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'dashboard' }] } },
+          { outputKey: 'create_quotation_from_conversation', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'create_quotation_from_conversation' }] } },
+          { outputKey: 'estimate_from_conversation', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'estimate_from_conversation' }] } },
+          { outputKey: 'set_price_from_conversation', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'set_price_from_conversation' }] } },
+          { outputKey: 'record_charged', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'record_charged' }] } },
+          { outputKey: 'attach_from_conversation', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'attach_from_conversation' }] } },
+          { outputKey: 'conversation_save_and_reply', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'conversation_save_and_reply' }] } },
+          { outputKey: 'conversation_clear_and_reply', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'conversation_clear_and_reply' }] } }
         ]
       },
       options: { fallbackOutput: 'extra', renameFallbackOutput: 'Unknown' }
@@ -1452,20 +1458,16 @@ const sendReply = node({
 });
 
 const architectureNote = sticky(
-  '## Formula-only assistant (no AI, single WhatsApp Trigger)\n' +
-    'Employees send one message per action: first line is a command keyword ' +
-    '(NEW QUOTATION, ATTACH, UPDATE RATE, SEARCH, GET PDF/DXF/IMAGE, EDIT, PRICE, CHARGED, DUPLICATE, ' +
-    'DASHBOARD), remaining lines are "Label: value" pairs. "Parse Command" (a plain Code node, no LLM) ' +
-    'extracts the command + fields; "Route by Command" (Switch) sends it to exactly one backend HTTP ' +
-    'call; "Format Reply" (another plain Code node) builds the WhatsApp reply text. All arithmetic ' +
-    'happens in FastAPI, never here -- this workflow does zero calculation of its own.\n\n' +
-    '- NEW QUOTATION now takes physical dimensions (Length/Width/Thickness) instead of a typed weight -- ' +
-    'the backend derives weight from the material density and creates the quotation unpriced. A ' +
-    'follow-up PRICE <number> <selling price per kg> message supplies the one manual-judgment number ' +
-    'and generates the first PDF; CHARGED <number> [amount] records the actual amount charged.\n' +
-    '- File attachment is always two-step: NEW QUOTATION returns a quotation_number; a later ATTACH ' +
-    '<number> message (design file as its caption) uploads to the "quotations" Supabase Storage ' +
-    'bucket, folder-per-quotation.\n' +
+  '## Conversational assistant (no AI, single WhatsApp Trigger)\n' +
+    'NEW QUOTATION and ESTIMATE now start a guided, one-question-at-a-time flow: Customer -> Material -> ' +
+    'Length -> Width -> Thickness -> Quantity -> Waste% (ESTIMATE skips Customer/Quantity), then an optional ' +
+    'round-up amount, then (quotation mode) Selling Price -> Same/More/Less charged question -> optional ' +
+    'image upload. Conversation memory lives in the "whatsapp_conversation_state" Data Table (one row per ' +
+    'employee phone, cleared when idle) since n8n executions are stateless per webhook call. All other ' +
+    'commands (SEARCH, UPDATE RATE, EDIT, DUPLICATE, DASHBOARD, GET PDF/DXF/IMAGE, standalone ATTACH, and the ' +
+    'old one-shot PRICE/CHARGED-by-number syntax) are unchanged and only reachable when no guided conversation ' +
+    'is active for that employee. All arithmetic still happens in FastAPI, never here.\n\n' +
+    '- Back/Cancel/Restart work at any point in a guided flow.\n' +
     '- Credentials: "WhatsApp OAuth account" (trigger), "WhatsApp account" (send/media), ' +
     '"Supabase Storage" (+ manual apikey header), "Header Auth account" (all backend calls). ' +
     'No Gemini/LLM credential needed anymore.',
@@ -1476,23 +1478,39 @@ const architectureNote = sticky(
 export default workflow('cnc-shop-copilot-assistant', 'CNC Shop Copilot - Assistant')
   .add(whatsAppTrigger)
   .to(isIncomingMessage)
+  .to(getConversationState)
+  .add(isIncomingMessage)
   .to(parseCommand)
   .to(
     hasParseError
       .onTrue(formatErrorReply.to(sendReply))
       .onFalse(
         routeByCommand
-          .onCase(0, createQuotation.to(formatReply))
-          .onCase(1, extractMediaId.to(getMediaUrl.to(downloadMedia.to(uploadToSupabaseStorage.to(attachFiles.to(formatReply))))))
-          .onCase(2, updateMaterialRateByName.to(formatReply))
-          .onCase(3, searchQuotations.to(aggregateSearchResults.to(formatReply)))
-          .onCase(4, getQuotationForField.to(needsPdfGeneration.onTrue(generateQuotationPdf.to(formatReply)).onFalse(formatReply)))
-          .onCase(5, editQuotation.to(formatReply))
-          .onCase(6, setSellingPrice.to(formatReply))
-          .onCase(7, recordActualAmount.to(formatReply))
-          .onCase(8, duplicateQuotation.to(formatReply))
-          .onCase(9, getDashboard.to(formatReply))
-          .onCase(10, formatUnknownReply.to(sendReply))
+          .onCase(0, extractMediaId.to(getMediaUrl.to(downloadMedia.to(uploadToSupabaseStorage.to(attachFiles.to(formatReply))))))
+          .onCase(1, updateMaterialRateByName.to(formatReply))
+          .onCase(2, searchQuotations.to(aggregateSearchResults.to(formatReply)))
+          .onCase(3, getQuotationForField.to(needsPdfGeneration.onTrue(generateQuotationPdf.to(formatReply)).onFalse(formatReply)))
+          .onCase(4, editQuotation.to(formatReply))
+          .onCase(5, setSellingPrice.to(formatReply))
+          .onCase(6, recordActualAmount.to(formatReply))
+          .onCase(7, duplicateQuotation.to(formatReply))
+          .onCase(8, getDashboard.to(formatReply))
+          .onCase(9, createQuotationFromConversation.to(
+            quotationCreatedOk
+              .onTrue(saveStateAfterQuotationCreated.to(formatReply))
+              .onFalse(saveStateAfterMaterialNotFound.to(formatReply))
+          ))
+          .onCase(10, estimateQuotation.to(
+            estimateOk
+              .onTrue(formatReply)
+              .onFalse(saveStateAfterMaterialNotFound.to(formatReply))
+          ))
+          .onCase(11, setSellingPriceConversation.to(saveStateAfterPrice.to(formatReply)))
+          .onCase(12, recordActualAmountConversation.to(saveStateAfterCharged.to(formatReply)))
+          .onCase(13, extractMediaId.to(getMediaUrl.to(downloadMedia.to(uploadToSupabaseStorage.to(attachFiles.to(clearConversationState.to(formatReply)))))))
+          .onCase(14, saveConversationState.to(formatReply))
+          .onCase(15, clearConversationState.to(formatReply))
+          .onCase(16, formatUnknownReply.to(sendReply))
       )
   )
   .add(formatReply)

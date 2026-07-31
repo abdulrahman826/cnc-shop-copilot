@@ -78,8 +78,12 @@ const firstLine = lines[0] || '';
 const firstLineUpper = firstLine.toUpperCase();
 const trimmedWholeText = rawText.trim();
 
-const stateRows = $('Get Conversation State').all().map(item => item.json);
-const activeState = stateRows.length > 0 ? stateRows[0] : null;
+// Get Conversation State now feeds directly into this node (with
+// alwaysOutputData so it never starves this node of input when idle) --
+// $json here IS that row, or an empty placeholder item when idle.
+// employee_phone truthiness distinguishes a real row from the placeholder.
+const stateRow = $json;
+const activeState = stateRow && stateRow.employee_phone ? stateRow : null;
 
 function trailingToken(line, keywordLength) {
   const rest = line.slice(keywordLength).trim();
@@ -262,7 +266,8 @@ else if (firstLineUpper.startsWith('NEW QUOTATION') || firstLineUpper.startsWith
 
   // Power-user shortcut: pasting the old-style multi-line message (keyword +
   // all Label: value lines at once) pre-fills every recognized field, so it
-  // still creates the quotation in one turn -- old muscle memory keeps working.
+  // skips straight to the round-up buffer question instead of asking each
+  // field one at a time -- old muscle memory keeps working, just shortened.
   const prefill = {
     customer_name: pick(fields, ['customer', 'customer name']),
     material_name: pick(fields, ['material']),
@@ -313,6 +318,9 @@ else if (activeState) {
         : 'Cancelled.',
     };
   } else if (lowerText === 'restart') {
+    const orphanNote = activeState.quotation_number
+      ? \`Note: quotation \${activeState.quotation_number} was already created but not yet priced.\\n\\n\`
+      : '';
     result.command = 'conversation_save_and_reply';
     result.args = {
       stateAction: 'save',
@@ -324,7 +332,7 @@ else if (activeState) {
         answers_json: '{}',
         last_field: fieldList[0],
       },
-      replyText: greeting(mode) + FIELD_PROMPTS[fieldList[0]],
+      replyText: orphanNote + greeting(mode) + FIELD_PROMPTS[fieldList[0]],
     };
   } else if (lowerText === 'back' && stage === 'collecting') {
     const prev = previousAnsweredField(fieldList, answers);
@@ -388,13 +396,13 @@ else if (activeState) {
       result.command = mode === 'estimate' ? 'estimate_from_conversation' : 'create_quotation_from_conversation';
     } else {
       result.command = 'conversation_save_and_reply';
-      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Please reply Yes or No.' };
+      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Please reply Yes or No. Or type Cancel to exit.' };
     }
   } else if (stage === 'awaiting_buffer_amount') {
     const num = parseNumber(trimmedWholeText, 'amount');
     if (num === null || num <= 0) {
       result.command = 'conversation_save_and_reply';
-      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Please enter a positive amount.' };
+      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Please enter a positive amount. Or type Cancel to exit.' };
     } else {
       result.args = { answers, mode, breakeven_buffer_amount: num };
       result.command = mode === 'estimate' ? 'estimate_from_conversation' : 'create_quotation_from_conversation';
@@ -403,7 +411,7 @@ else if (activeState) {
     const num = parseNumber(trimmedWholeText, 'Selling Price Per Kg');
     if (num === null || num <= 0) {
       result.command = 'conversation_save_and_reply';
-      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Selling price must be a positive number.' };
+      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Selling price must be a positive number. Or type Cancel to exit.' };
     } else {
       result.args = { quotationNumber: activeState.quotation_number, selling_price_per_kg: num };
       result.command = 'set_price_from_conversation';
@@ -428,13 +436,13 @@ else if (activeState) {
       };
     } else {
       result.command = 'conversation_save_and_reply';
-      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Please reply Same, More, Less, or Not yet.' };
+      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Please reply Same, More, Less, or Not yet. Or type Cancel to exit.' };
     }
   } else if (stage === 'awaiting_charged_amount') {
     const num = parseNumber(trimmedWholeText, 'amount');
     if (num === null || num <= 0) {
       result.command = 'conversation_save_and_reply';
-      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Please enter a positive amount.' };
+      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Please enter a positive amount. Or type Cancel to exit.' };
     } else {
       result.args = { quotationNumber: activeState.quotation_number, actual_amount_charged: num };
       result.command = 'record_charged';
@@ -448,7 +456,7 @@ else if (activeState) {
       result.args = { stateAction: 'clear', replyText: 'All done! ✅' };
     } else {
       result.command = 'conversation_save_and_reply';
-      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Please reply Yes or Skip.' };
+      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Please reply Yes or Skip. Or type Cancel to exit.' };
     }
   } else if (stage === 'awaiting_image') {
     if (lowerText === 'skip') {
@@ -667,6 +675,7 @@ const getConversationState = node({
   version: 1.1,
   config: {
     name: 'Get Conversation State',
+    alwaysOutputData: true,
     parameters: {
       resource: 'row',
       operation: 'get',
@@ -803,7 +812,7 @@ const quotationCreatedOk = ifElse({
         options: { caseSensitive: true, leftValue: '', typeValidation: 'loose' },
         combinator: 'and',
         conditions: [
-          { leftValue: expr('{{ $json.detail }}'), operator: { type: 'string', operation: 'notExists' }, rightValue: '' }
+          { leftValue: expr('{{ $json.quotation_number }}'), operator: { type: 'string', operation: 'exists' }, rightValue: '' }
         ]
       }
     }
@@ -819,7 +828,7 @@ const estimateOk = ifElse({
         options: { caseSensitive: true, leftValue: '', typeValidation: 'loose' },
         combinator: 'and',
         conditions: [
-          { leftValue: expr('{{ $json.detail }}'), operator: { type: 'string', operation: 'notExists' }, rightValue: '' }
+          { leftValue: expr('{{ $json.effective_weight }}'), operator: { type: 'string', operation: 'exists' }, rightValue: '' }
         ]
       }
     }
@@ -1358,10 +1367,27 @@ const formatReply = node({
       jsCode: `
 const command = $('Parse Command').item.json.command;
 const args = $('Parse Command').item.json.args;
-const result = $json;
+
+// Four of the conversational commands route through a Data Table save/clear
+// node between the backend HTTP call and this node, so $json here is NOT
+// reliably "whatever the backend just returned" for them -- it's whatever
+// the last node in that specific branch produced. Name the real source.
+const RESULT_SOURCE_NODE = {
+  create_quotation_from_conversation: 'Create Quotation From Conversation',
+  estimate_from_conversation: 'Estimate Quotation',
+  set_price_from_conversation: 'Set Selling Price (Conversation)',
+  record_charged: 'Record Actual Amount (Conversation)',
+};
+const result = RESULT_SOURCE_NODE[command]
+  ? $(RESULT_SOURCE_NODE[command]).item.json
+  : $json;
 
 function money(value) {
   return value === null || value === undefined ? '-' : Number(value).toFixed(2);
+}
+
+function errorDetailText(res) {
+  return typeof res.detail === 'string' ? res.detail : 'Something went wrong';
 }
 
 let output;
@@ -1415,10 +1441,10 @@ if (command === 'attach') {
   output = \`Total quotations: \${result.total_quotations}\\nToday: \${result.today_quotations}\\n\` +
     \`This month's revenue: \${money(result.monthly_revenue)}\\nMost used material: \${result.most_used_material || 'N/A'}\\n\\nRecent:\\n\${recent}\`;
 } else if (command === 'create_quotation_from_conversation') {
-  if (result.detail) {
+  if (!result.quotation_number) {
     // Material not found -- the state machine already rolled back to
     // re-ask Material; this just relays why.
-    output = \`\${result.detail}. Please enter the Material.\`;
+    output = \`\${errorDetailText(result)}. Please enter the Material.\`;
   } else {
     output = \`✅ Quotation Created\\nNumber: \${result.quotation_number}\\nMaterial: \${result.material_name}\\n\` +
       \`Estimated Weight Before Waste: \${result.net_weight} kg\\n\` +
@@ -1429,8 +1455,8 @@ if (command === 'attach') {
       \`Enter Selling Price Per Kg\`;
   }
 } else if (command === 'estimate_from_conversation') {
-  output = result.detail
-    ? \`\${result.detail}. Please enter the Material.\`
+  output = result.effective_weight === undefined
+    ? \`\${errorDetailText(result)}. Please enter the Material.\`
     : \`Estimated Final Weight: \${result.effective_weight} kg\\n\` +
       \`Estimated Break-even Cost Per Kg: \${money(result.breakeven_cost_per_kg)}\`;
 } else if (command === 'attach_from_conversation') {
@@ -1487,7 +1513,6 @@ export default workflow('cnc-shop-copilot-assistant', 'CNC Shop Copilot - Assist
   .add(whatsAppTrigger)
   .to(isIncomingMessage)
   .to(getConversationState)
-  .add(isIncomingMessage)
   .to(parseCommand)
   .to(
     hasParseError
@@ -1515,7 +1540,7 @@ export default workflow('cnc-shop-copilot-assistant', 'CNC Shop Copilot - Assist
           ))
           .onCase(11, setSellingPriceConversation.to(saveStateAfterPrice.to(formatReply)))
           .onCase(12, recordActualAmountConversation.to(saveStateAfterCharged.to(formatReply)))
-          .onCase(13, extractMediaId.to(getMediaUrl.to(downloadMedia.to(uploadToSupabaseStorage.to(attachFiles.to(clearConversationState.to(formatReply)))))))
+          .onCase(13, clearConversationState.to(extractMediaId.to(getMediaUrl.to(downloadMedia.to(uploadToSupabaseStorage.to(attachFiles.to(formatReply)))))))
           .onCase(14, saveConversationState.to(formatReply))
           .onCase(15, clearConversationState.to(formatReply))
           .onCase(16, formatUnknownReply.to(sendReply))

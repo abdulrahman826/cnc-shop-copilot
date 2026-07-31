@@ -112,10 +112,18 @@ ATTACH Q0007
 ### Legacy one-shot commands (unchanged)
 
 `SEARCH`/`UPDATE RATE`/`EDIT`/`DUPLICATE`/`DASHBOARD`/`GET PDF/DXF/IMAGE`/
-standalone `ATTACH` -- and even the old one-shot multi-line `NEW
-QUOTATION`/`PRICE <number> <price>`/`CHARGED <number> [amount]` syntax --
-all still work exactly as before, and are only reachable when no guided
-conversation is active for that employee phone number:
+standalone `ATTACH` and the old one-shot `PRICE <number> <price>`/
+`CHARGED <number> [amount]` syntax all still work exactly as before, and
+are only reachable when no guided conversation is active for that employee
+phone number.
+
+The old multi-line `NEW QUOTATION` paste is now a **shortcut into the
+guided flow rather than a one-shot create**: it pre-fills only the 7
+guided-flow fields (Customer, Material, Length, Width, Thickness,
+Quantity, Waste%) and then jumps straight to the round-up buffer question.
+Phone, Remarks, and Original Sheet Weight are no longer read from a pasted
+`NEW QUOTATION` message even if you include them -- the guided flow never
+asks for those three, so use `EDIT <number>` afterwards to set them.
 
 ```
 UPDATE RATE

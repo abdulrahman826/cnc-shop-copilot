@@ -65,7 +65,12 @@ const parseCommand = node({
 // active for this employee.
 // ===================================================================
 
-const trigger = $('WhatsApp Trigger').item.json;
+// .first() rather than .item: Get Conversation State (a Data Table node with
+// alwaysOutputData) now sits between the trigger and this node, and its
+// pairedItem preservation is not guaranteed, which would make .item throw an
+// "item linking" error. WhatsApp Trigger always emits exactly one item per
+// execution (one webhook message), so .first() is equivalent and safe.
+const trigger = $('WhatsApp Trigger').first().json;
 const message = trigger.messages[0];
 const senderPhone = message.from;
 const hasMedia = !!(message.image || message.document);
@@ -724,6 +729,32 @@ const clearConversationState = node({
   version: 1.1,
   config: {
     name: 'Clear Conversation State',
+    parameters: {
+      resource: 'row',
+      operation: 'deleteRows',
+      dataTableId: { __rl: true, mode: 'id', value: CONVERSATION_STATE_TABLE_ID },
+      filters: {
+        conditions: [
+          { keyName: 'employee_phone', condition: 'eq', keyValue: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}") }
+        ]
+      }
+    }
+  }
+});
+
+// Structurally identical to Clear Conversation State, but a separate node
+// object on purpose: case 13 (attach_from_conversation) routes its output
+// into the media pipeline (Extract Media ID) while cases 10/15 route theirs
+// into Format Reply. n8n broadcasts a node's output down EVERY outgoing
+// connection it has, so reusing one node for both targets would fire the
+// media pipeline on every Cancel/Restart and every successful ESTIMATE.
+// Same reason as Set Selling Price (Conversation) / Record Actual Amount
+// (Conversation) existing as duplicates of their non-conversation twins.
+const clearConversationStateForAttach = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Clear Conversation State (Attach)',
     parameters: {
       resource: 'row',
       operation: 'deleteRows',
@@ -1540,7 +1571,7 @@ export default workflow('cnc-shop-copilot-assistant', 'CNC Shop Copilot - Assist
           ))
           .onCase(11, setSellingPriceConversation.to(saveStateAfterPrice.to(formatReply)))
           .onCase(12, recordActualAmountConversation.to(saveStateAfterCharged.to(formatReply)))
-          .onCase(13, clearConversationState.to(extractMediaId.to(getMediaUrl.to(downloadMedia.to(uploadToSupabaseStorage.to(attachFiles.to(formatReply)))))))
+          .onCase(13, clearConversationStateForAttach.to(extractMediaId.to(getMediaUrl.to(downloadMedia.to(uploadToSupabaseStorage.to(attachFiles.to(formatReply)))))))
           .onCase(14, saveConversationState.to(formatReply))
           .onCase(15, clearConversationState.to(formatReply))
           .onCase(16, formatUnknownReply.to(sendReply))

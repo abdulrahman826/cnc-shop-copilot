@@ -1528,11 +1528,13 @@ const architectureNote = sticky(
     'Length -> Width -> Thickness -> Quantity -> Waste% (ESTIMATE skips Customer/Quantity), then an optional ' +
     'round-up amount, then (quotation mode) Selling Price -> Same/More/Less charged question -> optional ' +
     'image upload. Conversation memory lives in the "whatsapp_conversation_state" Data Table (one row per ' +
-    'employee phone, cleared when idle) since n8n executions are stateless per webhook call. All other ' +
+    'employee phone, cleared on Cancel/Restart or once a guided flow completes -- there is no idle-timeout ' +
+    'expiry, so an abandoned mid-flow row persists until the employee sends Cancel/Restart or finishes) ' +
+    'since n8n executions are stateless per webhook call. All other ' +
     'commands (SEARCH, UPDATE RATE, EDIT, DUPLICATE, DASHBOARD, GET PDF/DXF/IMAGE, standalone ATTACH, and the ' +
     'old one-shot PRICE/CHARGED-by-number syntax) are unchanged and only reachable when no guided conversation ' +
     'is active for that employee. All arithmetic still happens in FastAPI, never here.\n\n' +
-    '- Back/Cancel/Restart work at any point in a guided flow.\n' +
+    '- Cancel/Restart work at any point in a guided flow; Back works during the field-collection stage only.\n' +
     '- Credentials: "WhatsApp OAuth account" (trigger), "WhatsApp account" (send/media), ' +
     '"Supabase Storage" (+ manual apikey header), "Header Auth account" (all backend calls). ' +
     'No Gemini/LLM credential needed anymore.',

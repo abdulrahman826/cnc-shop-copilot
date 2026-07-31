@@ -87,17 +87,20 @@ Reply Yes or Skip
 and attaches it via the existing media pipeline; `Skip` ends the
 conversation.
 
-At any point, `Back` undoes the most recently answered field and re-asks
-it, `Cancel` clears the in-progress conversation (mentioning the quotation
-number if one was already created but not yet priced), and `Restart`
-cancels then immediately re-asks the first field of the same mode. Pasting
-the entire old-style multi-line `NEW QUOTATION` message (keyword + all
-`Label: value` lines at once) still works -- it just pre-fills every
-recognized field and skips straight past questions that are already
-answered.
+During the field-collection stage, `Back` undoes the most recently answered
+field and re-asks it. At any point, `Cancel` clears the in-progress
+conversation (mentioning the quotation number if one was already created but
+not yet priced), and `Restart` cancels then immediately re-asks the first
+field of the same mode. Pasting the entire old-style multi-line
+`NEW QUOTATION` message (keyword + all `Label: value` lines at once) still
+works -- it just pre-fills every recognized field and skips straight past
+questions that are already answered.
 
 Conversation memory lives in the `whatsapp_conversation_state` n8n Data
-Table (one row per employee phone, cleared when idle) -- see
+Table (one row per employee phone, cleared on Cancel/Restart or once a
+guided flow completes -- there is no idle-timeout expiry, so an abandoned
+mid-flow row persists until the employee sends Cancel/Restart or finishes)
+-- see
 [`../../docs/N8N_WORKFLOWS.md`](../../docs/N8N_WORKFLOWS.md#conversation-state-data-table)
 for its columns and why it's needed. Full rationale and exact reply-text
 templates: [`../../docs/superpowers/specs/2026-07-31-conversational-whatsapp-assistant-design.md`](../../docs/superpowers/specs/2026-07-31-conversational-whatsapp-assistant-design.md).

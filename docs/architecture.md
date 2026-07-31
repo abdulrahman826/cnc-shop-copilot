@@ -179,16 +179,17 @@ standalone `CHARGED` command). Finally it offers to attach the design image
 waits for the very next image/document message (no caption needed) and
 attaches it via the existing media pipeline; `Skip` ends the conversation.
 
-At any point in the guided flow, three keywords are recognized instead of a
-normal answer:
+Three keywords are recognized instead of a normal answer:
 
-- **`Back`** -- undoes the most recently answered field and re-asks it (acts
-  like `Cancel` if nothing has been answered yet).
-- **`Cancel`** -- clears the in-progress conversation. If a real quotation
-  was already created (unpriced), the reply mentions its number so it isn't
-  orphaned-feeling.
-- **`Restart`** -- cancels, then immediately re-asks the first field of the
-  same mode.
+- **`Back`** -- during the field-collection stage only, undoes the most
+  recently answered field and re-asks it (acts like `Cancel` if nothing has
+  been answered yet). Not available at later stages (buffer, price, charged,
+  image).
+- **`Cancel`** -- at any point in the guided flow, clears the in-progress
+  conversation. If a real quotation was already created (unpriced), the
+  reply mentions its number so it isn't orphaned-feeling.
+- **`Restart`** -- at any point in the guided flow, cancels then immediately
+  re-asks the first field of the same mode.
 
 If the material name doesn't match any stored material, the backend call
 404s and the conversation rolls back to re-ask Material with an error

@@ -654,11 +654,79 @@ const routeByCommand = switchCase({
 
 const HEADER_PHONE = { name: 'X-Employee-Phone', value: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}") };
 
-const createQuotation = node({
+const CONVERSATION_STATE_TABLE_ID = '9eX1YiC7AtBP1TpG';
+
+const getConversationState = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Get Conversation State',
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: CONVERSATION_STATE_TABLE_ID },
+      filters: {
+        conditions: [
+          { keyName: 'employee_phone', condition: 'eq', keyValue: expr("{{ $json.messages[0].from }}") }
+        ]
+      },
+      returnAll: true
+    }
+  }
+});
+
+const saveConversationState = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Save Conversation State',
+    parameters: {
+      resource: 'row',
+      operation: 'upsert',
+      dataTableId: { __rl: true, mode: 'id', value: CONVERSATION_STATE_TABLE_ID },
+      filters: {
+        conditions: [
+          { keyName: 'employee_phone', condition: 'eq', keyValue: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}") }
+        ]
+      },
+      columns: {
+        mappingMode: 'defineBelow',
+        value: {
+          employee_phone: expr("{{ $('Parse Command').item.json.args.newState.employee_phone }}"),
+          stage: expr("{{ $('Parse Command').item.json.args.newState.stage }}"),
+          mode: expr("{{ $('Parse Command').item.json.args.newState.mode }}"),
+          quotation_number: expr("{{ $('Parse Command').item.json.args.newState.quotation_number }}"),
+          answers_json: expr("{{ $('Parse Command').item.json.args.newState.answers_json }}"),
+          last_field: expr("{{ $('Parse Command').item.json.args.newState.last_field }}")
+        }
+      }
+    }
+  }
+});
+
+const clearConversationState = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Clear Conversation State',
+    parameters: {
+      resource: 'row',
+      operation: 'deleteRows',
+      dataTableId: { __rl: true, mode: 'id', value: CONVERSATION_STATE_TABLE_ID },
+      filters: {
+        conditions: [
+          { keyName: 'employee_phone', condition: 'eq', keyValue: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}") }
+        ]
+      }
+    }
+  }
+});
+
+const createQuotationFromConversation = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.4,
   config: {
-    name: 'Create Quotation',
+    name: 'Create Quotation From Conversation',
     parameters: {
       method: 'POST',
       url: 'https://cnc-shop-copilot.onrender.com/api/v1/quotations',
@@ -671,21 +739,200 @@ const createQuotation = node({
       contentType: 'json',
       specifyBody: 'json',
       jsonBody: {
-        customer_name: expr("{{ $('Parse Command').item.json.args.customer_name }}"),
-        customer_phone: expr("{{ $('Parse Command').item.json.args.customer_phone }}"),
-        material_name: expr("{{ $('Parse Command').item.json.args.material_name }}"),
-        length_value: expr("{{ $('Parse Command').item.json.args.length_value }}"),
-        length_unit: expr("{{ $('Parse Command').item.json.args.length_unit }}"),
-        width_value: expr("{{ $('Parse Command').item.json.args.width_value }}"),
-        width_unit: expr("{{ $('Parse Command').item.json.args.width_unit }}"),
-        thickness: expr("{{ $('Parse Command').item.json.args.thickness }}"),
-        quantity: expr("{{ $('Parse Command').item.json.args.quantity }}"),
-        waste_percent: expr("{{ $('Parse Command').item.json.args.waste_percent }}"),
-        original_sheet_weight_manual: expr("{{ $('Parse Command').item.json.args.original_sheet_weight_manual }}"),
-        remarks: expr("{{ $('Parse Command').item.json.args.remarks }}")
-      }
+        customer_name: expr("{{ $('Parse Command').item.json.args.answers.customer_name }}"),
+        material_name: expr("{{ $('Parse Command').item.json.args.answers.material_name }}"),
+        length_value: expr("{{ $('Parse Command').item.json.args.answers.length_value }}"),
+        length_unit: expr("{{ $('Parse Command').item.json.args.answers.length_unit }}"),
+        width_value: expr("{{ $('Parse Command').item.json.args.answers.width_value }}"),
+        width_unit: expr("{{ $('Parse Command').item.json.args.answers.width_unit }}"),
+        thickness: expr("{{ $('Parse Command').item.json.args.answers.thickness }}"),
+        quantity: expr("{{ $('Parse Command').item.json.args.answers.quantity }}"),
+        waste_percent: expr("{{ $('Parse Command').item.json.args.answers.waste_percent }}"),
+        breakeven_buffer_amount: expr("{{ $('Parse Command').item.json.args.breakeven_buffer_amount }}")
+      },
+      options: { response: { response: { neverError: true } } }
     },
     credentials: { httpHeaderAuth: newCredential('Header Auth account') }
+  }
+});
+
+const estimateQuotation = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.4,
+  config: {
+    name: 'Estimate Quotation',
+    parameters: {
+      method: 'POST',
+      url: 'https://cnc-shop-copilot.onrender.com/api/v1/quotations/estimate',
+      authentication: 'genericCredentialType',
+      genericAuthType: 'httpHeaderAuth',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [HEADER_PHONE] },
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: {
+        material_name: expr("{{ $('Parse Command').item.json.args.answers.material_name }}"),
+        length_value: expr("{{ $('Parse Command').item.json.args.answers.length_value }}"),
+        length_unit: expr("{{ $('Parse Command').item.json.args.answers.length_unit }}"),
+        width_value: expr("{{ $('Parse Command').item.json.args.answers.width_value }}"),
+        width_unit: expr("{{ $('Parse Command').item.json.args.answers.width_unit }}"),
+        thickness: expr("{{ $('Parse Command').item.json.args.answers.thickness }}"),
+        waste_percent: expr("{{ $('Parse Command').item.json.args.answers.waste_percent }}"),
+        breakeven_buffer_amount: expr("{{ $('Parse Command').item.json.args.breakeven_buffer_amount }}")
+      },
+      options: { response: { response: { neverError: true } } }
+    },
+    credentials: { httpHeaderAuth: newCredential('Header Auth account') }
+  }
+});
+
+const quotationCreatedOk = ifElse({
+  version: 2.3,
+  config: {
+    name: 'Quotation Created OK?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'loose' },
+        combinator: 'and',
+        conditions: [
+          { leftValue: expr('{{ $json.detail }}'), operator: { type: 'string', operation: 'notExists' }, rightValue: '' }
+        ]
+      }
+    }
+  }
+});
+
+const estimateOk = ifElse({
+  version: 2.3,
+  config: {
+    name: 'Estimate OK?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'loose' },
+        combinator: 'and',
+        conditions: [
+          { leftValue: expr('{{ $json.detail }}'), operator: { type: 'string', operation: 'notExists' }, rightValue: '' }
+        ]
+      }
+    }
+  }
+});
+
+const saveStateAfterQuotationCreated = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Save State After Quotation Created',
+    parameters: {
+      resource: 'row',
+      operation: 'upsert',
+      dataTableId: { __rl: true, mode: 'id', value: CONVERSATION_STATE_TABLE_ID },
+      filters: {
+        conditions: [
+          { keyName: 'employee_phone', condition: 'eq', keyValue: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}") }
+        ]
+      },
+      columns: {
+        mappingMode: 'defineBelow',
+        value: {
+          employee_phone: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}"),
+          stage: 'awaiting_price',
+          mode: 'quotation',
+          quotation_number: expr("{{ $json.quotation_number }}"),
+          answers_json: expr("{{ JSON.stringify($('Parse Command').item.json.args.answers) }}"),
+          last_field: ''
+        }
+      }
+    }
+  }
+});
+
+const saveStateAfterMaterialNotFound = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Save State After Material Not Found',
+    parameters: {
+      resource: 'row',
+      operation: 'upsert',
+      dataTableId: { __rl: true, mode: 'id', value: CONVERSATION_STATE_TABLE_ID },
+      filters: {
+        conditions: [
+          { keyName: 'employee_phone', condition: 'eq', keyValue: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}") }
+        ]
+      },
+      columns: {
+        mappingMode: 'defineBelow',
+        value: {
+          employee_phone: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}"),
+          stage: 'collecting',
+          mode: expr("{{ $('Parse Command').item.json.args.mode }}"),
+          quotation_number: '',
+          answers_json: expr("{{ (() => { const a = { ...$('Parse Command').item.json.args.answers }; delete a.material_name; return JSON.stringify(a); })() }}"),
+          last_field: 'material_name'
+        }
+      }
+    }
+  }
+});
+
+const saveStateAfterPrice = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Save State After Price',
+    parameters: {
+      resource: 'row',
+      operation: 'upsert',
+      dataTableId: { __rl: true, mode: 'id', value: CONVERSATION_STATE_TABLE_ID },
+      filters: {
+        conditions: [
+          { keyName: 'employee_phone', condition: 'eq', keyValue: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}") }
+        ]
+      },
+      columns: {
+        mappingMode: 'defineBelow',
+        value: {
+          employee_phone: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}"),
+          stage: 'awaiting_charged_choice',
+          mode: 'quotation',
+          quotation_number: expr("{{ $json.quotation_number }}"),
+          answers_json: '{}',
+          last_field: ''
+        }
+      }
+    }
+  }
+});
+
+const saveStateAfterCharged = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Save State After Charged',
+    parameters: {
+      resource: 'row',
+      operation: 'upsert',
+      dataTableId: { __rl: true, mode: 'id', value: CONVERSATION_STATE_TABLE_ID },
+      filters: {
+        conditions: [
+          { keyName: 'employee_phone', condition: 'eq', keyValue: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}") }
+        ]
+      },
+      columns: {
+        mappingMode: 'defineBelow',
+        value: {
+          employee_phone: expr("{{ $('WhatsApp Trigger').item.json.messages[0].from }}"),
+          stage: 'awaiting_image_choice',
+          mode: 'quotation',
+          quotation_number: expr("{{ $json.quotation_number }}"),
+          answers_json: '{}',
+          last_field: ''
+        }
+      }
+    }
   }
 });
 
@@ -976,6 +1223,54 @@ const recordActualAmount = node({
   version: 4.4,
   config: {
     name: 'Record Actual Amount',
+    parameters: {
+      method: 'PATCH',
+      url: expr("=https://cnc-shop-copilot.onrender.com/api/v1/quotations/{{ $('Parse Command').item.json.args.quotationNumber }}/charged"),
+      authentication: 'genericCredentialType',
+      genericAuthType: 'httpHeaderAuth',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [HEADER_PHONE] },
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: {
+        actual_amount_charged: expr("{{ $('Parse Command').item.json.args.actual_amount_charged }}")
+      }
+    },
+    credentials: { httpHeaderAuth: newCredential('Header Auth account') }
+  }
+});
+
+const setSellingPriceConversation = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.4,
+  config: {
+    name: 'Set Selling Price (Conversation)',
+    parameters: {
+      method: 'PATCH',
+      url: expr("=https://cnc-shop-copilot.onrender.com/api/v1/quotations/{{ $('Parse Command').item.json.args.quotationNumber }}/price"),
+      authentication: 'genericCredentialType',
+      genericAuthType: 'httpHeaderAuth',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [HEADER_PHONE] },
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: {
+        selling_price_per_kg: expr("{{ $('Parse Command').item.json.args.selling_price_per_kg }}")
+      }
+    },
+    credentials: { httpHeaderAuth: newCredential('Header Auth account') }
+  }
+});
+
+const recordActualAmountConversation = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.4,
+  config: {
+    name: 'Record Actual Amount (Conversation)',
     parameters: {
       method: 'PATCH',
       url: expr("=https://cnc-shop-copilot.onrender.com/api/v1/quotations/{{ $('Parse Command').item.json.args.quotationNumber }}/charged"),

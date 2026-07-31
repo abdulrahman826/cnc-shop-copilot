@@ -28,6 +28,8 @@ from app.repositories.quotation_repository import QuotationRepository
 from app.schemas.quotation import (
     QuotationChargedUpdate,
     QuotationCreateFlat,
+    QuotationEstimateRequest,
+    QuotationEstimateResponse,
     QuotationFileAttach,
     QuotationSearchParams,
     QuotationSetPrice,
@@ -118,6 +120,45 @@ class QuotationService:
         quotation.material_rate = material.purchase_rate
         quotation.material_cost = original_sheet_cost
         quotation.subtotal = breakeven_cost_per_kg
+
+    def estimate(self, payload: QuotationEstimateRequest) -> QuotationEstimateResponse:
+        """Same formula as quotation creation, zero persistence: no DB row,
+        no Excel sync, no PDF, no quotation number consumed."""
+        material = self.materials.get_by_name_ci(payload.material_name)
+        if material is None:
+            raise NotFoundException(f"Material '{payload.material_name}' not found")
+
+        length_m = convert_length_to_meters(payload.length_value, payload.length_unit)
+        width_m = convert_length_to_meters(payload.width_value, payload.width_unit)
+        area_m2 = calculate_area_m2(length_m, width_m)
+        volume_m3 = calculate_volume_m3(area_m2, payload.thickness)
+        weight_before_waste = calculate_weight_before_waste(volume_m3, material.density)
+        waste_weight = calculate_waste_weight(weight_before_waste, payload.waste_percent)
+        final_estimated_weight = calculate_final_estimated_weight(
+            weight_before_waste, waste_weight
+        )
+        original_sheet_cost = calculate_original_sheet_cost(
+            weight_before_waste, material.purchase_rate
+        )
+        breakeven_cost_per_kg = calculate_breakeven_cost_per_kg(
+            original_sheet_cost, final_estimated_weight
+        )
+        breakeven_cost_per_kg = _apply_breakeven_buffer(
+            breakeven_cost_per_kg, payload.breakeven_buffer_amount
+        )
+
+        return QuotationEstimateResponse(
+            material_name=material.name,
+            area_m2=area_m2,
+            volume_m3=volume_m3,
+            net_weight=weight_before_waste,
+            waste_percent=payload.waste_percent,
+            waste_weight=waste_weight,
+            effective_weight=final_estimated_weight,
+            material_rate=material.purchase_rate,
+            material_cost=original_sheet_cost,
+            breakeven_cost_per_kg=breakeven_cost_per_kg,
+        )
 
     def create_quotation_v2(self, payload: QuotationCreateFlat, actor: User) -> Quotation:
         material = self.materials.get_by_name_ci(payload.material_name)

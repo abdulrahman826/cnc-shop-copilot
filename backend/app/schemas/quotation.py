@@ -88,6 +88,36 @@ class QuotationSetPrice(BaseModel):
     selling_price_per_kg: Decimal = Field(gt=0)
 
 
+class QuotationEstimateRequest(BaseModel):
+    """A stateless 'just show me the weight and price' calculator -- reuses
+    the exact same pure functions as quotation creation, but never touches
+    the database, Excel, or PDF, and consumes no quotation number. No
+    Customer Name, no Quantity: Quantity only matters once a job is priced,
+    which this mode deliberately never does."""
+
+    material_name: str = Field(min_length=1, max_length=100)
+    length_value: Decimal = Field(gt=0)
+    length_unit: LengthUnit = Field(default="feet")
+    width_value: Decimal = Field(gt=0)
+    width_unit: LengthUnit = Field(default="feet")
+    thickness: Decimal = Field(gt=0, description="millimetres")
+    waste_percent: Decimal = Field(ge=0, lt=100)
+    breakeven_buffer_amount: Decimal | None = Field(default=None, gt=0)
+
+
+class QuotationEstimateResponse(BaseModel):
+    material_name: str
+    area_m2: Decimal
+    volume_m3: Decimal
+    net_weight: Decimal  # weight before waste
+    waste_percent: Decimal
+    waste_weight: Decimal
+    effective_weight: Decimal  # final estimated weight
+    material_rate: Decimal  # purchase rate used
+    material_cost: Decimal  # original sheet cost, unaffected by any buffer
+    breakeven_cost_per_kg: Decimal  # buffered if breakeven_buffer_amount was given
+
+
 class QuotationChargedUpdate(BaseModel):
     """The `CHARGED <number> [amount]` command. Omitted amount means "charged
     exactly the Final Quotation Amount" (difference of zero)."""

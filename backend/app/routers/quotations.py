@@ -15,6 +15,8 @@ from app.dependencies import get_current_user, get_db
 from app.schemas.quotation import (
     QuotationChargedUpdate,
     QuotationCreateFlat,
+    QuotationEstimateRequest,
+    QuotationEstimateResponse,
     QuotationFileAttach,
     QuotationRead,
     QuotationSearchParams,
@@ -35,6 +37,14 @@ def create_quotation(
     actor: User = Depends(get_current_user),
 ) -> QuotationRead:
     return QuotationService(db).create_quotation_v2(payload, actor)
+
+
+@router.post("/estimate", response_model=QuotationEstimateResponse)
+def estimate_quotation(
+    payload: QuotationEstimateRequest,
+    db: Session = Depends(get_db),
+) -> QuotationEstimateResponse:
+    return QuotationService(db).estimate(payload)
 
 
 @router.get("", response_model=list[QuotationRead])

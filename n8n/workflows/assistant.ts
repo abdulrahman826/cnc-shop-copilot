@@ -1390,12 +1390,20 @@ if (command === 'attach') {
     ? \`Updated \${result.quotation_number}. New grand total: \${money(result.final_total)}.\`
     : \`Updated \${result.quotation_number}. Break-even cost per kg: \${money(result.subtotal)}. \` +
       \`Send "PRICE \${result.quotation_number} <price>" to price it.\`;
-} else if (command === 'price' || command === 'set_price_from_conversation') {
+} else if (command === 'price') {
   output = \`Priced \${result.quotation_number} at \${money(result.selling_price_per_kg)}/kg.\\n\` +
     \`Final Quotation Amount: \${money(result.final_total)}\\nProfit: \${money(result.profit_amount)}\`;
-} else if (command === 'charged' || command === 'record_charged') {
+} else if (command === 'set_price_from_conversation') {
+  output = \`Priced \${result.quotation_number} at \${money(result.selling_price_per_kg)}/kg.\\n\` +
+    \`Final Quotation Amount: \${money(result.final_total)}\\nProfit: \${money(result.profit_amount)}\\n\\n\` +
+    \`Did you charge less or more than this amount?\\nReply: Same / More / Less / Not yet\`;
+} else if (command === 'charged') {
   output = \`Recorded actual amount charged for \${result.quotation_number}: \${money(result.actual_amount_charged)} \` +
     \`(difference: \${money(result.amount_difference)}).\`;
+} else if (command === 'record_charged') {
+  output = \`Recorded actual amount charged for \${result.quotation_number}: \${money(result.actual_amount_charged)} \` +
+    \`(difference: \${money(result.amount_difference)}).\\n\\n\` +
+    \`Would you like to upload the design image?\\nReply Yes or Skip\`;
 } else if (command === 'duplicate') {
   output = Number(result.final_total) > 0
     ? \`Duplicated as \${result.quotation_number}. Grand total: \${money(result.final_total)}.\`
@@ -1502,7 +1510,7 @@ export default workflow('cnc-shop-copilot-assistant', 'CNC Shop Copilot - Assist
           ))
           .onCase(10, estimateQuotation.to(
             estimateOk
-              .onTrue(formatReply)
+              .onTrue(clearConversationState.to(formatReply))
               .onFalse(saveStateAfterMaterialNotFound.to(formatReply))
           ))
           .onCase(11, setSellingPriceConversation.to(saveStateAfterPrice.to(formatReply)))

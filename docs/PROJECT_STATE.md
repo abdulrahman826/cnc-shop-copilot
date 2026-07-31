@@ -174,9 +174,9 @@ created since (`flat_v2`, `Q{seq:04d}` numbering) side by side.
 ## What's been verified
 
 - **Conversational guided-flow redesign**: backend (`breakeven_buffer_amount`
-  + `POST /quotations/estimate`) verified with 4 new/updated pytest cases
-  (breakeven-buffer application on create/edit, estimate matches quotation
-  creation's breakdown, estimate applies the buffer without touching
+  + `POST /quotations/estimate`) verified with 6 new pytest cases
+  (breakeven-buffer application on create and on edit, estimate matches
+  quotation creation's breakdown, estimate applies the buffer without touching
   `material_cost`, estimate persists nothing, estimate 404s on an unknown
   material) -- full suite at 70 passed, `ruff check` clean. The `assistant.ts`
   rewrite was verified with `validate_node_config`/`validate_workflow`

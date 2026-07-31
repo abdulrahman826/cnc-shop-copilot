@@ -56,23 +56,30 @@ const parseCommand = node({
       mode: 'runOnceForEachItem',
       language: 'javaScript',
       jsCode: `
-const message = $json.messages[0];
+// ===================================================================
+// Conversation-aware command parser (no AI/LLM). See n8n/workflows/README.md
+// for the full guided-flow description. Legacy one-line commands (SEARCH,
+// UPDATE RATE, EDIT, DUPLICATE, DASHBOARD, GET PDF/DXF/IMAGE, standalone
+// ATTACH, and the old one-shot PRICE/CHARGED-by-number syntax) are parsed
+// exactly as before and only reachable when no guided conversation is
+// active for this employee.
+// ===================================================================
+
+const trigger = $('WhatsApp Trigger').item.json;
+const message = trigger.messages[0];
+const senderPhone = message.from;
 const hasMedia = !!(message.image || message.document);
 const rawText = hasMedia
   ? (message.image?.caption ?? message.document?.caption ?? '')
   : (message.text?.body ?? '');
 
 const lines = rawText.split('\\n').map(l => l.trim()).filter(l => l.length > 0);
-if (lines.length === 0) {
-  return {
-    command: 'unknown',
-    args: {},
-    parseError: "I couldn't find a command in that message. Try NEW QUOTATION, SEARCH, or DASHBOARD.",
-  };
-}
-
-const firstLine = lines[0];
+const firstLine = lines[0] || '';
 const firstLineUpper = firstLine.toUpperCase();
+const trimmedWholeText = rawText.trim();
+
+const stateRows = $('Get Conversation State').all().map(item => item.json);
+const activeState = stateRows.length > 0 ? stateRows[0] : null;
 
 function trailingToken(line, keywordLength) {
   const rest = line.slice(keywordLength).trim();
@@ -84,83 +91,11 @@ function trailingTokens(line, keywordLength) {
   return rest.length > 0 ? rest.split(/\\s+/) : [];
 }
 
-let command = null;
-let inlineArg = null;
-let field = null;
-let priceInline = null;
-let chargedInline = null;
-
-if (firstLineUpper.startsWith('NEW QUOTATION')) {
-  command = 'new_quotation';
-} else if (firstLineUpper.startsWith('ATTACH')) {
-  command = 'attach';
-  inlineArg = trailingToken(firstLine, 6);
-} else if (firstLineUpper.startsWith('UPDATE RATE')) {
-  command = 'update_rate';
-} else if (firstLineUpper.startsWith('SEARCH')) {
-  command = 'search';
-} else if (firstLineUpper.startsWith('GET PDF')) {
-  command = 'get_quotation_field';
-  field = 'pdf';
-  inlineArg = trailingToken(firstLine, 7);
-} else if (firstLineUpper.startsWith('GET DXF')) {
-  command = 'get_quotation_field';
-  field = 'dxf';
-  inlineArg = trailingToken(firstLine, 7);
-} else if (firstLineUpper.startsWith('GET IMAGE')) {
-  command = 'get_quotation_field';
-  field = 'image';
-  inlineArg = trailingToken(firstLine, 9);
-} else if (firstLineUpper.startsWith('EDIT')) {
-  command = 'edit';
-  inlineArg = trailingToken(firstLine, 4);
-} else if (firstLineUpper.startsWith('PRICE')) {
-  command = 'price';
-  const tokens = trailingTokens(firstLine, 5);
-  inlineArg = tokens[0] ?? null;
-  priceInline = tokens[1] ?? null;
-} else if (firstLineUpper.startsWith('CHARGED')) {
-  command = 'charged';
-  const tokens = trailingTokens(firstLine, 7);
-  inlineArg = tokens[0] ?? null;
-  chargedInline = tokens[1] ?? null;
-} else if (firstLineUpper.startsWith('DUPLICATE')) {
-  command = 'duplicate';
-  inlineArg = trailingToken(firstLine, 9);
-} else if (firstLineUpper.startsWith('DASHBOARD')) {
-  command = 'dashboard';
-} else {
-  return {
-    command: 'unknown',
-    args: {},
-    parseError:
-      "I didn't recognize that command. Try: NEW QUOTATION, ATTACH <number>, UPDATE RATE, SEARCH, " +
-      "GET PDF/DXF/IMAGE <number>, EDIT <number>, PRICE <number> <price>, CHARGED <number> [amount], " +
-      "DUPLICATE <number>, or DASHBOARD.",
-  };
-}
-
-const fields = {};
-for (const line of lines.slice(1)) {
-  const sep = line.indexOf(':');
-  if (sep === -1) continue;
-  const label = line.slice(0, sep).trim().toLowerCase().replace(/[^a-z0-9%]+/g, ' ').trim();
-  const value = line.slice(sep + 1).trim();
-  if (value.length > 0) fields[label] = value;
-}
-
-function pick(aliases) {
-  for (const alias of aliases) {
-    if (fields[alias] !== undefined) return fields[alias];
-  }
-  return null;
-}
-
 const errors = [];
 
 function parseNumber(value, label) {
-  if (value === null) return null;
-  const cleaned = value.replace(/[^0-9.\\-]/g, '');
+  if (value === null || value === undefined) return null;
+  const cleaned = String(value).replace(/[^0-9.\\-]/g, '');
   const num = parseFloat(cleaned);
   if (Number.isNaN(num)) {
     errors.push(\`"\${label}" must be a number (got "\${value}").\`);
@@ -194,102 +129,472 @@ function parseLengthField(value, label) {
   return { value: parseFloat(match[1]), unit };
 }
 
-const customerName = pick(['customer', 'customer name']);
-const customerPhone = pick(['phone', 'customer phone', 'phone number']);
-const materialName = pick(['material']);
-const lengthField = pick(['length']);
-const widthField = pick(['width']);
-const thickness = pick(['thickness']);
-const quantity = pick(['quantity', 'qty']);
-const wastePercent = pick(['waste%', 'waste %', 'waste']);
-const originalSheetWeight = pick(['original sheet weight', 'original weight', 'actual weight']);
-const rate = pick(['rate']);
-const margin = pick(['margin', 'profit margin']);
-const density = pick(['density']);
-const remarks = pick(['remarks', 'remark']);
-const dateFrom = pick(['date from', 'from']);
-const dateTo = pick(['date to', 'to']);
-const quotationNumberField = pick(['quotation', 'quotation number']);
-
-const args = { quotationNumber: inlineArg };
-
-if (command === 'new_quotation') {
-  if (!customerName) errors.push('Customer name is required (e.g. "Customer: ABC Ltd").');
-  if (!materialName) errors.push('Material name is required (e.g. "Material: Mild Steel").');
-  if (lengthField === null) errors.push('Length is required (e.g. "Length: 5 ft").');
-  if (widthField === null) errors.push('Width is required (e.g. "Width: 4 ft").');
-  if (thickness === null) errors.push('Thickness is required (e.g. "Thickness: 3").');
-  if (quantity === null) errors.push('Quantity is required (e.g. "Quantity: 10").');
-  if (wastePercent === null) errors.push('Waste% is required (e.g. "Waste%: 8").');
-
-  const length = parseLengthField(lengthField, 'Length');
-  const width = parseLengthField(widthField, 'Width');
-
-  args.customer_name = customerName;
-  args.customer_phone = customerPhone;
-  args.material_name = materialName;
-  args.length_value = length ? length.value : null;
-  args.length_unit = length ? length.unit : null;
-  args.width_value = width ? width.value : null;
-  args.width_unit = width ? width.unit : null;
-  args.thickness = parseNumber(thickness, 'Thickness');
-  args.quantity = quantity !== null ? Math.round(parseNumber(quantity, 'Quantity')) : null;
-  args.waste_percent = parseNumber(wastePercent, 'Waste%');
-  args.original_sheet_weight_manual = parseNumber(originalSheetWeight, 'Original Sheet Weight');
-  args.remarks = remarks;
-} else if (command === 'attach') {
-  if (!hasMedia) errors.push('Please attach the design file (image or document) with this command as its caption.');
-  if (!inlineArg) errors.push('Please include the quotation number, e.g. "ATTACH Q0007".');
-  args.mediaType = message.image ? 'image' : (message.document ? 'document' : null);
-  args.mediaId = message.image?.id ?? message.document?.id ?? null;
-} else if (command === 'update_rate') {
-  if (!materialName) errors.push('Material name is required (e.g. "Material: Mild Steel").');
-  if (rate === null && margin === null && density === null) {
-    errors.push('Provide at least a new Rate, Margin, or Density to update.');
+function pickFieldsFromLines(bodyLines) {
+  const fields = {};
+  for (const line of bodyLines) {
+    const sep = line.indexOf(':');
+    if (sep === -1) continue;
+    const label = line.slice(0, sep).trim().toLowerCase().replace(/[^a-z0-9%]+/g, ' ').trim();
+    const value = line.slice(sep + 1).trim();
+    if (value.length > 0) fields[label] = value;
   }
-  args.material_name = materialName;
-  args.rate = parseNumber(rate, 'Rate');
-  args.margin = parseNumber(margin, 'Margin');
-  args.density = parseNumber(density, 'Density');
-} else if (command === 'search') {
-  args.customer_name = customerName;
-  args.customer_phone = customerPhone;
-  args.quotation_number = quotationNumberField;
-  args.material_name = materialName;
-  args.date_from = parseDateField(dateFrom, 'Date From');
-  args.date_to = parseDateField(dateTo, 'Date To');
-} else if (command === 'get_quotation_field') {
-  args.field = field;
-  if (!inlineArg) errors.push(\`Please include the quotation number, e.g. "GET \${field.toUpperCase()} Q0007".\`);
-} else if (command === 'edit') {
-  if (!inlineArg) errors.push('Please include the quotation number, e.g. "EDIT Q0007".');
-  const length = parseLengthField(lengthField, 'Length');
-  const width = parseLengthField(widthField, 'Width');
-
-  args.customer_name = customerName;
-  args.customer_phone = customerPhone;
-  args.material_name = materialName;
-  args.length_value = length ? length.value : null;
-  args.length_unit = length ? length.unit : null;
-  args.width_value = width ? width.value : null;
-  args.width_unit = width ? width.unit : null;
-  args.thickness = parseNumber(thickness, 'Thickness');
-  args.quantity = quantity !== null ? Math.round(parseNumber(quantity, 'Quantity')) : null;
-  args.waste_percent = parseNumber(wastePercent, 'Waste%');
-  args.original_sheet_weight_manual = parseNumber(originalSheetWeight, 'Original Sheet Weight');
-  args.remarks = remarks;
-} else if (command === 'price') {
-  if (!inlineArg) errors.push('Please include the quotation number, e.g. "PRICE Q0007 45.5".');
-  if (!priceInline) errors.push('Please include the selling price per kg, e.g. "PRICE Q0007 45.5".');
-  args.selling_price_per_kg = parseNumber(priceInline, 'Selling Price Per Kg');
-} else if (command === 'charged') {
-  if (!inlineArg) errors.push('Please include the quotation number, e.g. "CHARGED Q0007" or "CHARGED Q0007 1200".');
-  args.actual_amount_charged = chargedInline !== null ? parseNumber(chargedInline, 'Actual Amount Charged') : null;
-} else if (command === 'duplicate') {
-  if (!inlineArg) errors.push('Please include the quotation number, e.g. "DUPLICATE Q0007".');
+  return fields;
 }
 
-return { command, args, parseError: errors.length > 0 ? errors.join(' ') : null };
+function pick(fields, aliases) {
+  for (const alias of aliases) {
+    if (fields[alias] !== undefined) return fields[alias];
+  }
+  return null;
+}
+
+// ---- Guided-flow field order ----
+const QUOTATION_FIELDS = ['customer_name', 'material_name', 'length', 'width', 'thickness', 'quantity', 'waste_percent'];
+const ESTIMATE_FIELDS = ['material_name', 'length', 'width', 'thickness', 'waste_percent'];
+
+const FIELD_PROMPTS = {
+  customer_name: 'Please enter the customer name.',
+  material_name: 'Please enter the Material.',
+  length: 'Please enter the Length (e.g. 5 ft or 60 in).',
+  width: 'Please enter the Width (e.g. 4 ft or 48 in).',
+  thickness: 'Please enter the Thickness in mm.',
+  quantity: 'Please enter the Quantity.',
+  waste_percent: 'Please enter the Waste % (0-100).',
+};
+
+function validateAndStoreField(fieldKey, rawValue, answers) {
+  const value = (rawValue || '').trim();
+  if (fieldKey === 'customer_name') {
+    if (!value) { errors.push('Please enter the customer name.'); return false; }
+    answers.customer_name = value;
+    return true;
+  }
+  if (fieldKey === 'material_name') {
+    if (!value) { errors.push('Please enter the Material.'); return false; }
+    answers.material_name = value;
+    return true;
+  }
+  if (fieldKey === 'length' || fieldKey === 'width') {
+    const label = fieldKey === 'length' ? 'Length' : 'Width';
+    const parsed = parseLengthField(value, label);
+    if (parsed === null) return false;
+    answers[\`\${fieldKey}_value\`] = parsed.value;
+    answers[\`\${fieldKey}_unit\`] = parsed.unit;
+    return true;
+  }
+  if (fieldKey === 'thickness') {
+    const num = parseNumber(value, 'Thickness');
+    if (num === null) return false;
+    if (num <= 0) { errors.push('Thickness must be greater than zero.'); return false; }
+    answers.thickness = num;
+    return true;
+  }
+  if (fieldKey === 'quantity') {
+    const num = parseNumber(value, 'Quantity');
+    if (num === null) return false;
+    if (!Number.isInteger(num) || num <= 0) {
+      errors.push('Quantity must be a whole number greater than zero.');
+      return false;
+    }
+    answers.quantity = num;
+    return true;
+  }
+  if (fieldKey === 'waste_percent') {
+    const num = parseNumber(value, 'Waste%');
+    if (num === null) return false;
+    if (num < 0 || num >= 100) {
+      errors.push('Waste % must be between 0 and 100.');
+      return false;
+    }
+    answers.waste_percent = num;
+    return true;
+  }
+  return false;
+}
+
+function nextMissingField(fieldList, answers) {
+  for (const key of fieldList) {
+    if (key === 'length' && answers.length_value === undefined) return 'length';
+    if (key === 'width' && answers.width_value === undefined) return 'width';
+    if (key !== 'length' && key !== 'width' && answers[key] === undefined) return key;
+  }
+  return null;
+}
+
+function previousAnsweredField(fieldList, answers) {
+  let last = null;
+  for (const key of fieldList) {
+    const answered = key === 'length' ? answers.length_value !== undefined
+      : key === 'width' ? answers.width_value !== undefined
+      : answers[key] !== undefined;
+    if (answered) last = key; else break;
+  }
+  return last;
+}
+
+function clearField(fieldKey, answers) {
+  if (fieldKey === 'length') { delete answers.length_value; delete answers.length_unit; }
+  else if (fieldKey === 'width') { delete answers.width_value; delete answers.width_unit; }
+  else delete answers[fieldKey];
+}
+
+function greeting(mode) {
+  return mode === 'estimate' ? "Let's get an estimate.\\n\\n" : "Welcome 👋 Let's create a quotation.\\n\\n";
+}
+
+const result = { command: 'unknown', args: {}, parseError: null };
+
+// ---- 0. Media received while a guided flow is waiting for an image ----
+if (hasMedia && activeState && activeState.stage === 'awaiting_image') {
+  result.command = 'attach_from_conversation';
+  result.args = {
+    quotationNumber: activeState.quotation_number,
+    mediaType: message.image ? 'image' : (message.document ? 'document' : null),
+    mediaId: message.image?.id ?? message.document?.id ?? null,
+  };
+}
+// ---- 1. NEW QUOTATION / ESTIMATE always take priority and (re)start a guided flow ----
+else if (firstLineUpper.startsWith('NEW QUOTATION') || firstLineUpper.startsWith('ESTIMATE')) {
+  const mode = firstLineUpper.startsWith('ESTIMATE') ? 'estimate' : 'quotation';
+  const fieldList = mode === 'estimate' ? ESTIMATE_FIELDS : QUOTATION_FIELDS;
+  const fields = pickFieldsFromLines(lines.slice(1));
+  const answers = {};
+
+  // Power-user shortcut: pasting the old-style multi-line message (keyword +
+  // all Label: value lines at once) pre-fills every recognized field, so it
+  // still creates the quotation in one turn -- old muscle memory keeps working.
+  const prefill = {
+    customer_name: pick(fields, ['customer', 'customer name']),
+    material_name: pick(fields, ['material']),
+    length: pick(fields, ['length']),
+    width: pick(fields, ['width']),
+    thickness: pick(fields, ['thickness']),
+    quantity: pick(fields, ['quantity', 'qty']),
+    waste_percent: pick(fields, ['waste%', 'waste %', 'waste']),
+  };
+  for (const key of fieldList) {
+    if (prefill[key] !== null) validateAndStoreField(key, prefill[key], answers);
+  }
+  // A bad pasted value just leaves that field unfilled -- the guided flow
+  // asks for it normally instead of surfacing a paste-time validation error.
+  errors.length = 0;
+
+  const missing = nextMissingField(fieldList, answers);
+  result.command = 'conversation_save_and_reply';
+  result.args = {
+    stateAction: 'save',
+    newState: {
+      employee_phone: senderPhone,
+      stage: missing ? 'collecting' : 'awaiting_buffer_choice',
+      mode,
+      quotation_number: '',
+      answers_json: JSON.stringify(answers),
+      last_field: missing || '',
+    },
+    replyText: missing
+      ? greeting(mode) + FIELD_PROMPTS[missing]
+      : 'Would you like to round up the base cost? (Yes/No)',
+  };
+}
+// ---- 2. Active guided conversation: Back/Cancel/Restart, then treat as an answer ----
+else if (activeState) {
+  const stage = activeState.stage;
+  const mode = activeState.mode;
+  const fieldList = mode === 'estimate' ? ESTIMATE_FIELDS : QUOTATION_FIELDS;
+  const answers = JSON.parse(activeState.answers_json || '{}');
+  const lowerText = trimmedWholeText.toLowerCase();
+
+  if (lowerText === 'cancel') {
+    result.command = 'conversation_clear_and_reply';
+    result.args = {
+      stateAction: 'clear',
+      replyText: activeState.quotation_number
+        ? \`Cancelled. Note: quotation \${activeState.quotation_number} was already created but not yet priced.\`
+        : 'Cancelled.',
+    };
+  } else if (lowerText === 'restart') {
+    result.command = 'conversation_save_and_reply';
+    result.args = {
+      stateAction: 'save',
+      newState: {
+        employee_phone: senderPhone,
+        stage: 'collecting',
+        mode,
+        quotation_number: '',
+        answers_json: '{}',
+        last_field: fieldList[0],
+      },
+      replyText: greeting(mode) + FIELD_PROMPTS[fieldList[0]],
+    };
+  } else if (lowerText === 'back' && stage === 'collecting') {
+    const prev = previousAnsweredField(fieldList, answers);
+    if (prev === null) {
+      result.command = 'conversation_clear_and_reply';
+      result.args = { stateAction: 'clear', replyText: 'Cancelled.' };
+    } else {
+      clearField(prev, answers);
+      result.command = 'conversation_save_and_reply';
+      result.args = {
+        stateAction: 'save',
+        newState: {
+          employee_phone: senderPhone,
+          stage: 'collecting',
+          mode,
+          quotation_number: activeState.quotation_number || '',
+          answers_json: JSON.stringify(answers),
+          last_field: prev,
+        },
+        replyText: FIELD_PROMPTS[prev],
+      };
+    }
+  } else if (stage === 'collecting') {
+    const field = activeState.last_field;
+    const ok = validateAndStoreField(field, trimmedWholeText, answers);
+    if (!ok) {
+      result.command = 'conversation_save_and_reply';
+      result.args = {
+        stateAction: 'save',
+        newState: { ...activeState },
+        replyText: errors.join(' '),
+      };
+    } else {
+      const missing = nextMissingField(fieldList, answers);
+      result.command = 'conversation_save_and_reply';
+      result.args = {
+        stateAction: 'save',
+        newState: {
+          employee_phone: senderPhone,
+          stage: missing ? 'collecting' : 'awaiting_buffer_choice',
+          mode,
+          quotation_number: '',
+          answers_json: JSON.stringify(answers),
+          last_field: missing || '',
+        },
+        replyText: missing
+          ? FIELD_PROMPTS[missing]
+          : 'Would you like to round up the base cost? (Yes/No)',
+      };
+    }
+  } else if (stage === 'awaiting_buffer_choice') {
+    if (lowerText === 'yes') {
+      result.command = 'conversation_save_and_reply';
+      result.args = {
+        stateAction: 'save',
+        newState: { ...activeState, stage: 'awaiting_buffer_amount' },
+        replyText: 'By how much per kg?',
+      };
+    } else if (lowerText === 'no') {
+      result.args = { answers, mode, breakeven_buffer_amount: null };
+      result.command = mode === 'estimate' ? 'estimate_from_conversation' : 'create_quotation_from_conversation';
+    } else {
+      result.command = 'conversation_save_and_reply';
+      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Please reply Yes or No.' };
+    }
+  } else if (stage === 'awaiting_buffer_amount') {
+    const num = parseNumber(trimmedWholeText, 'amount');
+    if (num === null || num <= 0) {
+      result.command = 'conversation_save_and_reply';
+      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Please enter a positive amount.' };
+    } else {
+      result.args = { answers, mode, breakeven_buffer_amount: num };
+      result.command = mode === 'estimate' ? 'estimate_from_conversation' : 'create_quotation_from_conversation';
+    }
+  } else if (stage === 'awaiting_price') {
+    const num = parseNumber(trimmedWholeText, 'Selling Price Per Kg');
+    if (num === null || num <= 0) {
+      result.command = 'conversation_save_and_reply';
+      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Selling price must be a positive number.' };
+    } else {
+      result.args = { quotationNumber: activeState.quotation_number, selling_price_per_kg: num };
+      result.command = 'set_price_from_conversation';
+    }
+  } else if (stage === 'awaiting_charged_choice') {
+    if (lowerText === 'same') {
+      result.args = { quotationNumber: activeState.quotation_number, actual_amount_charged: null };
+      result.command = 'record_charged';
+    } else if (lowerText === 'more' || lowerText === 'less') {
+      result.command = 'conversation_save_and_reply';
+      result.args = {
+        stateAction: 'save',
+        newState: { ...activeState, stage: 'awaiting_charged_amount' },
+        replyText: 'Enter the actual amount charged:',
+      };
+    } else if (lowerText === 'not yet' || lowerText === 'notyet') {
+      result.command = 'conversation_save_and_reply';
+      result.args = {
+        stateAction: 'save',
+        newState: { ...activeState, stage: 'awaiting_image_choice' },
+        replyText: 'Would you like to upload the design image?\\nReply Yes or Skip',
+      };
+    } else {
+      result.command = 'conversation_save_and_reply';
+      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Please reply Same, More, Less, or Not yet.' };
+    }
+  } else if (stage === 'awaiting_charged_amount') {
+    const num = parseNumber(trimmedWholeText, 'amount');
+    if (num === null || num <= 0) {
+      result.command = 'conversation_save_and_reply';
+      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Please enter a positive amount.' };
+    } else {
+      result.args = { quotationNumber: activeState.quotation_number, actual_amount_charged: num };
+      result.command = 'record_charged';
+    }
+  } else if (stage === 'awaiting_image_choice') {
+    if (lowerText === 'yes') {
+      result.command = 'conversation_save_and_reply';
+      result.args = { stateAction: 'save', newState: { ...activeState, stage: 'awaiting_image' }, replyText: 'Send the image now.' };
+    } else if (lowerText === 'skip') {
+      result.command = 'conversation_clear_and_reply';
+      result.args = { stateAction: 'clear', replyText: 'All done! ✅' };
+    } else {
+      result.command = 'conversation_save_and_reply';
+      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Please reply Yes or Skip.' };
+    }
+  } else if (stage === 'awaiting_image') {
+    if (lowerText === 'skip') {
+      result.command = 'conversation_clear_and_reply';
+      result.args = { stateAction: 'clear', replyText: 'All done! ✅' };
+    } else {
+      result.command = 'conversation_save_and_reply';
+      result.args = { stateAction: 'save', newState: { ...activeState }, replyText: 'Please send the image now, or type Skip.' };
+    }
+  } else {
+    result.command = 'conversation_clear_and_reply';
+    result.args = { stateAction: 'clear', replyText: "Something went wrong -- let's start over. Type NEW QUOTATION or ESTIMATE." };
+  }
+}
+// ---- 3. Idle: fall back to the existing legacy one-line commands, unchanged ----
+else {
+  let command = null;
+  let inlineArg = null;
+  let field = null;
+  let priceInline = null;
+  let chargedInline = null;
+
+  if (firstLineUpper.startsWith('ATTACH')) {
+    command = 'attach';
+    inlineArg = trailingToken(firstLine, 6);
+  } else if (firstLineUpper.startsWith('UPDATE RATE')) {
+    command = 'update_rate';
+  } else if (firstLineUpper.startsWith('SEARCH')) {
+    command = 'search';
+  } else if (firstLineUpper.startsWith('GET PDF')) {
+    command = 'get_quotation_field';
+    field = 'pdf';
+    inlineArg = trailingToken(firstLine, 7);
+  } else if (firstLineUpper.startsWith('GET DXF')) {
+    command = 'get_quotation_field';
+    field = 'dxf';
+    inlineArg = trailingToken(firstLine, 7);
+  } else if (firstLineUpper.startsWith('GET IMAGE')) {
+    command = 'get_quotation_field';
+    field = 'image';
+    inlineArg = trailingToken(firstLine, 9);
+  } else if (firstLineUpper.startsWith('EDIT')) {
+    command = 'edit';
+    inlineArg = trailingToken(firstLine, 4);
+  } else if (firstLineUpper.startsWith('PRICE')) {
+    command = 'price';
+    const tokens = trailingTokens(firstLine, 5);
+    inlineArg = tokens[0] ?? null;
+    priceInline = tokens[1] ?? null;
+  } else if (firstLineUpper.startsWith('CHARGED')) {
+    command = 'charged';
+    const tokens = trailingTokens(firstLine, 7);
+    inlineArg = tokens[0] ?? null;
+    chargedInline = tokens[1] ?? null;
+  } else if (firstLineUpper.startsWith('DUPLICATE')) {
+    command = 'duplicate';
+    inlineArg = trailingToken(firstLine, 9);
+  } else if (firstLineUpper.startsWith('DASHBOARD')) {
+    command = 'dashboard';
+  } else {
+    result.command = 'unknown';
+    result.parseError =
+      "I didn't recognize that command. Try: NEW QUOTATION, ESTIMATE, ATTACH <number>, UPDATE RATE, SEARCH, " +
+      "GET PDF/DXF/IMAGE <number>, EDIT <number>, PRICE <number> <price>, CHARGED <number> [amount], " +
+      "DUPLICATE <number>, or DASHBOARD.";
+    return result;
+  }
+
+  const fields = pickFieldsFromLines(lines.slice(1));
+  const materialName = pick(fields, ['material']);
+  const rate = pick(fields, ['rate']);
+  const margin = pick(fields, ['margin', 'profit margin']);
+  const density = pick(fields, ['density']);
+  const customerName = pick(fields, ['customer', 'customer name']);
+  const customerPhone = pick(fields, ['phone', 'customer phone', 'phone number']);
+  const lengthField = pick(fields, ['length']);
+  const widthField = pick(fields, ['width']);
+  const thickness = pick(fields, ['thickness']);
+  const quantity = pick(fields, ['quantity', 'qty']);
+  const wastePercent = pick(fields, ['waste%', 'waste %', 'waste']);
+  const originalSheetWeight = pick(fields, ['original sheet weight', 'original weight', 'actual weight']);
+  const remarks = pick(fields, ['remarks', 'remark']);
+  const dateFrom = pick(fields, ['date from', 'from']);
+  const dateTo = pick(fields, ['date to', 'to']);
+  const quotationNumberField = pick(fields, ['quotation', 'quotation number']);
+
+  const args = { quotationNumber: inlineArg };
+
+  if (command === 'attach') {
+    if (!hasMedia) errors.push('Please attach the design file (image or document) with this command as its caption.');
+    if (!inlineArg) errors.push('Please include the quotation number, e.g. "ATTACH Q0007".');
+    args.mediaType = message.image ? 'image' : (message.document ? 'document' : null);
+    args.mediaId = message.image?.id ?? message.document?.id ?? null;
+  } else if (command === 'update_rate') {
+    if (!materialName) errors.push('Material name is required (e.g. "Material: Mild Steel").');
+    if (rate === null && margin === null && density === null) {
+      errors.push('Provide at least a new Rate, Margin, or Density to update.');
+    }
+    args.material_name = materialName;
+    args.rate = parseNumber(rate, 'Rate');
+    args.margin = parseNumber(margin, 'Margin');
+    args.density = parseNumber(density, 'Density');
+  } else if (command === 'search') {
+    args.customer_name = customerName;
+    args.customer_phone = customerPhone;
+    args.quotation_number = quotationNumberField;
+    args.material_name = materialName;
+    args.date_from = parseDateField(dateFrom, 'Date From');
+    args.date_to = parseDateField(dateTo, 'Date To');
+  } else if (command === 'get_quotation_field') {
+    args.field = field;
+    if (!inlineArg) errors.push(\`Please include the quotation number, e.g. "GET \${field.toUpperCase()} Q0007".\`);
+  } else if (command === 'edit') {
+    if (!inlineArg) errors.push('Please include the quotation number, e.g. "EDIT Q0007".');
+    const length = parseLengthField(lengthField, 'Length');
+    const width = parseLengthField(widthField, 'Width');
+
+    args.customer_name = customerName;
+    args.customer_phone = customerPhone;
+    args.material_name = materialName;
+    args.length_value = length ? length.value : null;
+    args.length_unit = length ? length.unit : null;
+    args.width_value = width ? width.value : null;
+    args.width_unit = width ? width.unit : null;
+    args.thickness = parseNumber(thickness, 'Thickness');
+    args.quantity = quantity !== null ? Math.round(parseNumber(quantity, 'Quantity')) : null;
+    args.waste_percent = parseNumber(wastePercent, 'Waste%');
+    args.original_sheet_weight_manual = parseNumber(originalSheetWeight, 'Original Sheet Weight');
+    args.remarks = remarks;
+  } else if (command === 'price') {
+    if (!inlineArg) errors.push('Please include the quotation number, e.g. "PRICE Q0007 45.5".');
+    if (!priceInline) errors.push('Please include the selling price per kg, e.g. "PRICE Q0007 45.5".');
+    args.selling_price_per_kg = parseNumber(priceInline, 'Selling Price Per Kg');
+  } else if (command === 'charged') {
+    if (!inlineArg) errors.push('Please include the quotation number, e.g. "CHARGED Q0007" or "CHARGED Q0007 1200".');
+    args.actual_amount_charged = chargedInline !== null ? parseNumber(chargedInline, 'Actual Amount Charged') : null;
+  } else if (command === 'duplicate') {
+    if (!inlineArg) errors.push('Please include the quotation number, e.g. "DUPLICATE Q0007".');
+  }
+
+  result.command = command;
+  result.args = args;
+  result.parseError = errors.length > 0 ? errors.join(' ') : null;
+}
+
+return result;
 `.trim()
     }
   }

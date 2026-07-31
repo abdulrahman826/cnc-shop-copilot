@@ -51,6 +51,11 @@ class QuotationCreateFlat(BaseModel):
         gt=0,
         description="Reference only -- recorded in Excel, never used in any calculation.",
     )
+    breakeven_buffer_amount: Decimal | None = Field(
+        default=None,
+        gt=0,
+        description="Flat per-kg amount added to break-even cost",
+    )
     remarks: str | None = Field(default=None, max_length=2000)
 
 
@@ -72,6 +77,7 @@ class QuotationUpdate(BaseModel):
     quantity: int | None = Field(default=None, gt=0)
     waste_percent: Decimal | None = Field(default=None, ge=0, lt=100)
     original_sheet_weight_manual: Decimal | None = Field(default=None, gt=0)
+    breakeven_buffer_amount: Decimal | None = Field(default=None, gt=0)
     remarks: str | None = Field(default=None, max_length=2000)
 
 

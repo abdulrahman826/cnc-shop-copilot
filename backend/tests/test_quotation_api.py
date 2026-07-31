@@ -141,6 +141,34 @@ def test_create_quotation_with_unknown_material_returns_404(
     assert response.status_code == 404
 
 
+def test_create_quotation_with_breakeven_buffer_amount(
+    api_client: TestClient, db_session: Session
+) -> None:
+    _seed_employee(db_session)
+    _seed_material(api_client, db_session, name="Mild Steel")
+
+    body = _create_quotation(api_client, breakeven_buffer_amount="10.00")
+
+    assert body["subtotal"] == "76.67"  # BREAKEVEN_COST_PER_KG "66.67" + 10.00 buffer
+    assert body["material_cost"] == ORIGINAL_SHEET_COST  # unaffected by the buffer
+
+
+def test_edit_quotation_before_pricing_applies_breakeven_buffer_amount(
+    api_client: TestClient, db_session: Session
+) -> None:
+    _seed_employee(db_session)
+    _seed_material(api_client, db_session, name="Mild Steel")
+    body = _create_quotation(api_client)
+
+    response = api_client.patch(
+        f"/api/v1/quotations/{body['quotation_number']}",
+        json={"breakeven_buffer_amount": "5.00"},
+        headers=HEADERS,
+    )
+    assert response.status_code == 200
+    assert response.json()["subtotal"] == "71.67"  # "66.67" + 5.00
+
+
 def test_create_quotation_rejects_waste_percent_of_100_or_more(
     api_client: TestClient, db_session: Session
 ) -> None:

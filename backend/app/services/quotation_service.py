@@ -16,7 +16,7 @@ to show beforehand.
 """
 
 import logging
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy.orm import Session
 
@@ -51,6 +51,16 @@ from app.services.quotation_calculations import (
 logger = logging.getLogger(__name__)
 
 _UNPRICED_TOTAL = Decimal("0.00")
+_MONEY_QUANTIZE = Decimal("0.01")
+
+
+def _apply_breakeven_buffer(subtotal: Decimal, buffer_amount: Decimal | None) -> Decimal:
+    """Adds a flat per-kg amount to the break-even cost per kg -- applied after
+    calculate_breakeven_cost_per_kg() returns, never inside it. Never touches
+    material_cost (the true Original Sheet Cost) or profit calculations."""
+    if buffer_amount is None:
+        return subtotal
+    return (subtotal + buffer_amount).quantize(_MONEY_QUANTIZE, rounding=ROUND_HALF_UP)
 
 
 class QuotationService:
@@ -134,6 +144,9 @@ class QuotationService:
             final_total=_UNPRICED_TOTAL,
         )
         self._compute_weight_and_cost(quotation, material)
+        quotation.subtotal = _apply_breakeven_buffer(
+            quotation.subtotal, payload.breakeven_buffer_amount
+        )
 
         self.quotations.create(quotation)
         self.db.commit()
@@ -247,6 +260,9 @@ class QuotationService:
             material = quotation.material
 
         self._compute_weight_and_cost(quotation, material)
+        quotation.subtotal = _apply_breakeven_buffer(
+            quotation.subtotal, payload.breakeven_buffer_amount
+        )
 
         # The selling price itself never resets on a dimension/material edit,
         # but the amount it produces must stay consistent with the freshly

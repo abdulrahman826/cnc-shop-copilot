@@ -45,3 +45,7 @@ class DashboardReport(BaseModel):
     monthly_revenue: Decimal
     most_used_material: str | None
     recent_quotations: list[QuotationSummary]
+
+
+class WorkbookLink(BaseModel):
+    workbook_url: str

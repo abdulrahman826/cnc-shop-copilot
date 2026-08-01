@@ -26,7 +26,7 @@ from app.services.storage_client import StorageClient
 
 logger = logging.getLogger(__name__)
 
-_WORKBOOK_PATH = "workbook/quotations.xlsx"
+WORKBOOK_PATH = "workbook/quotations.xlsx"
 _SHEET_NAME = "Quotations"
 # Quotation Number is column 2 (Date & Time is column 1) -- the existing-row
 # scan in append_or_update_quotation_row must match this, not column 1.
@@ -107,7 +107,7 @@ class ExcelExportService:
         self.storage = storage or StorageClient()
 
     def _load_or_create_workbook(self) -> tuple[Workbook, Worksheet]:
-        existing = self.storage.download_object(_WORKBOOK_PATH)
+        existing = self.storage.download_object(WORKBOOK_PATH)
         if existing is not None:
             workbook = load_workbook(BytesIO(existing))
             sheet = workbook[_SHEET_NAME]
@@ -140,7 +140,7 @@ class ExcelExportService:
             buffer = BytesIO()
             workbook.save(buffer)
             self.storage.upload_object(
-                _WORKBOOK_PATH,
+                WORKBOOK_PATH,
                 buffer.getvalue(),
                 content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             )

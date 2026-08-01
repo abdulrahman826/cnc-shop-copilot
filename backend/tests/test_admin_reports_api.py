@@ -119,3 +119,24 @@ def test_dashboard_requires_admin(api_client: TestClient, db_session: Session) -
         "/api/v1/admin/reports/dashboard", headers={"X-Employee-Phone": EMPLOYEE_PHONE}
     )
     assert response.status_code == 403
+
+
+def test_workbook_link_returns_public_workbook_path(
+    api_client: TestClient, db_session: Session
+) -> None:
+    _seed_users(db_session)
+    response = api_client.get(
+        "/api/v1/admin/reports/workbook", headers={"X-Employee-Phone": ADMIN_PHONE}
+    )
+    assert response.status_code == 200
+    assert response.json()["workbook_url"].endswith(
+        "/storage/v1/object/public/quotations/workbook/quotations.xlsx"
+    )
+
+
+def test_workbook_link_requires_admin(api_client: TestClient, db_session: Session) -> None:
+    _seed_users(db_session)
+    response = api_client.get(
+        "/api/v1/admin/reports/workbook", headers={"X-Employee-Phone": EMPLOYEE_PHONE}
+    )
+    assert response.status_code == 403

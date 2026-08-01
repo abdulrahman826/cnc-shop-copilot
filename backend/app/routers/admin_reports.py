@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_db, require_admin
-from app.schemas.admin_report import DashboardReport, MonthlyAdminReport
+from app.schemas.admin_report import DashboardReport, MonthlyAdminReport, WorkbookLink
 from app.services.admin_report_service import AdminReportService
 
 router = APIRouter(
@@ -27,3 +27,10 @@ def get_dashboard(db: Session = Depends(get_db)) -> DashboardReport:
     material, and the 5 most recent quotations -- the `DASHBOARD` WhatsApp
     command."""
     return AdminReportService(db).dashboard()
+
+
+@router.get("/workbook", response_model=WorkbookLink)
+def get_workbook_link(db: Session = Depends(get_db)) -> WorkbookLink:
+    """Public Supabase Storage URL of the persistent Excel workbook -- the
+    `SHEET` WhatsApp command."""
+    return AdminReportService(db).workbook_url()

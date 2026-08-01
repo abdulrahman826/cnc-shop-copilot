@@ -521,12 +521,14 @@ else {
     inlineArg = trailingToken(firstLine, 9);
   } else if (firstLineUpper.startsWith('DASHBOARD')) {
     command = 'dashboard';
+  } else if (firstLineUpper.startsWith('SHEET')) {
+    command = 'sheet';
   } else {
     result.command = 'unknown';
     result.parseError =
       "I didn't recognize that command. Try: NEW QUOTATION, ESTIMATE, ATTACH <number>, UPDATE RATE, SEARCH, " +
       "GET PDF/DXF/IMAGE <number>, EDIT <number>, PRICE <number> <price>, CHARGED <number> [amount], " +
-      "DUPLICATE <number>, or DASHBOARD.";
+      "DUPLICATE <number>, DASHBOARD, or SHEET.";
     return result;
   }
 
@@ -663,7 +665,8 @@ const routeByCommand = switchCase({
           { outputKey: 'record_charged', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'record_charged' }] } },
           { outputKey: 'attach_from_conversation', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'attach_from_conversation' }] } },
           { outputKey: 'conversation_save_and_reply', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'conversation_save_and_reply' }] } },
-          { outputKey: 'conversation_clear_and_reply', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'conversation_clear_and_reply' }] } }
+          { outputKey: 'conversation_clear_and_reply', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'conversation_clear_and_reply' }] } },
+          { outputKey: 'sheet', conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, combinator: 'and', conditions: [{ leftValue: expr("{{ $('Parse Command').item.json.command }}"), operator: { type: 'string', operation: 'equals' }, rightValue: 'sheet' }] } }
         ]
       },
       options: { fallbackOutput: 'extra', renameFallbackOutput: 'Unknown' }
@@ -1372,6 +1375,24 @@ const getDashboard = node({
   }
 });
 
+const getWorkbookLink = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.4,
+  config: {
+    name: 'Get Workbook Link',
+    parameters: {
+      method: 'GET',
+      url: 'https://cnc-shop-copilot.onrender.com/api/v1/admin/reports/workbook',
+      authentication: 'genericCredentialType',
+      genericAuthType: 'httpHeaderAuth',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [HEADER_PHONE] }
+    },
+    credentials: { httpHeaderAuth: newCredential('Header Auth account') }
+  }
+});
+
 const formatUnknownReply = node({
   type: 'n8n-nodes-base.set',
   version: 3.4,
@@ -1471,6 +1492,8 @@ if (command === 'attach') {
   ).join('\\n');
   output = \`Total quotations: \${result.total_quotations}\\nToday: \${result.today_quotations}\\n\` +
     \`This month's revenue: \${money(result.monthly_revenue)}\\nMost used material: \${result.most_used_material || 'N/A'}\\n\\nRecent:\\n\${recent}\`;
+} else if (command === 'sheet') {
+  output = \`Excel workbook: \${result.workbook_url}\`;
 } else if (command === 'create_quotation_from_conversation') {
   if (!result.quotation_number) {
     // Material not found -- the state machine already rolled back to
@@ -1576,7 +1599,8 @@ export default workflow('cnc-shop-copilot-assistant', 'CNC Shop Copilot - Assist
           .onCase(13, clearConversationStateForAttach.to(extractMediaId.to(getMediaUrl.to(downloadMedia.to(uploadToSupabaseStorage.to(attachFiles.to(formatReply)))))))
           .onCase(14, saveConversationState.to(formatReply))
           .onCase(15, clearConversationState.to(formatReply))
-          .onCase(16, formatUnknownReply.to(sendReply))
+          .onCase(16, getWorkbookLink.to(formatReply))
+          .onCase(17, formatUnknownReply.to(sendReply))
       )
   )
   .add(formatReply)

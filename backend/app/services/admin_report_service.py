@@ -30,7 +30,10 @@ from app.schemas.admin_report import (
     MonthlyAdminReport,
     QuotationSummary,
     TopCustomer,
+    WorkbookLink,
 )
+from app.services.excel_export_service import WORKBOOK_PATH
+from app.services.storage_client import StorageClient
 
 _TOP_CUSTOMERS_LIMIT = 10
 _RECENT_QUOTATIONS_LIMIT = 5
@@ -139,6 +142,9 @@ class AdminReportService:
             material_usage=stats.material_usage,
             top_customers=stats.top_customers,
         )
+
+    def workbook_url(self) -> WorkbookLink:
+        return WorkbookLink(workbook_url=StorageClient().public_url(WORKBOOK_PATH))
 
     def dashboard(self) -> DashboardReport:
         today = date.today()
